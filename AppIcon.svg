@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#0B2434"/>
+      <stop offset="0.55" stop-color="#0E3547"/>
+      <stop offset="1" stop-color="#061A24"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.32" cy="0.18" r="0.78">
+      <stop offset="0" stop-color="#34E3C0" stop-opacity="0.20"/>
+      <stop offset="0.55" stop-color="#34E3C0" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#34E3C0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="flow" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#8DF7DE"/>
+      <stop offset="0.5" stop-color="#34E3C0"/>
+      <stop offset="1" stop-color="#1FA98F"/>
+    </linearGradient>
+    <linearGradient id="chip" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0" stop-color="#173D52"/>
+      <stop offset="1" stop-color="#0A2130"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 圆角方形底板 -->
+  <rect x="0" y="0" width="1024" height="1024" rx="228" ry="228" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1024" height="1024" rx="228" ry="228" fill="url(#glow)"/>
+  <rect x="8" y="8" width="1008" height="1008" rx="221" ry="221" fill="none"
+        stroke="#34E3C0" stroke-opacity="0.16" stroke-width="7"/>
+
+  <!-- 向下写入箭头（固件写入） -->
+  <g fill="url(#flow)">
+    <rect x="493" y="112" width="38" height="126" rx="19"/>
+    <path d="M512 306 L432 212 L592 212 Z"/>
+  </g>
+
+  <!-- 芯片引脚 -->
+  <g fill="#2E8C9E">
+    <rect x="424" y="322" width="28" height="66" rx="9"/>
+    <rect x="498" y="322" width="28" height="66" rx="9"/>
+    <rect x="572" y="322" width="28" height="66" rx="9"/>
+
+    <rect x="424" y="694" width="28" height="66" rx="9"/>
+    <rect x="498" y="694" width="28" height="66" rx="9"/>
+    <rect x="572" y="694" width="28" height="66" rx="9"/>
+
+    <rect x="286" y="430" width="66" height="28" rx="9"/>
+    <rect x="286" y="508" width="66" height="28" rx="9"/>
+    <rect x="286" y="586" width="66" height="28" rx="9"/>
+
+    <rect x="672" y="430" width="66" height="28" rx="9"/>
+    <rect x="672" y="508" width="66" height="28" rx="9"/>
+    <rect x="672" y="586" width="66" height="28" rx="9"/>
+  </g>
+
+  <!-- 芯片本体 -->
+  <rect x="352" y="392" width="320" height="302" rx="54" ry="54"
+        fill="url(#chip)" stroke="#34E3C0" stroke-opacity="0.55" stroke-width="8"/>
+
+  <!-- 芯片核心区域（二进制存储单元） -->
+  <rect x="420" y="456" width="184" height="180" rx="26" ry="26"
+        fill="#06171F" stroke="#34E3C0" stroke-opacity="0.45" stroke-width="6"/>
+
+  <g fill="#34E3C0">
+    <rect x="438" y="493" width="22" height="22" rx="5"/>
+    <rect x="500" y="535" width="22" height="22" rx="5" fill="#34E3C0" fill-opacity="0.28"/>
+    <rect x="562" y="493" width="22" height="22" rx="5" fill="#34E3C0" fill-opacity="0.28"/>
+    <rect x="438" y="577" width="22" height="22" rx="5"/>
+    <rect x="500" y="493" width="22" height="22" rx="5"/>
+    <rect x="562" y="577" width="22" height="22" rx="5"/>
+  </g>
+  <g fill="#34E3C0" fill-opacity="0.30">
+    <rect x="438" y="535" width="22" height="22" rx="5"/>
+    <rect x="500" y="577" width="22" height="22" rx="5"/>
+    <rect x="562" y="535" width="22" height="22" rx="5"/>
+  </g>
+
+  <!-- 下方二进制数据流 -->
+  <g fill="#34E3C0">
+    <rect x="349" y="800" width="24" height="24" rx="6"/>
+    <rect x="421" y="800" width="24" height="24" rx="6"/>
+    <rect x="457" y="800" width="24" height="24" rx="6"/>
+    <rect x="529" y="800" width="24" height="24" rx="6"/>
+    <rect x="601" y="800" width="24" height="24" rx="6"/>
+    <rect x="637" y="800" width="24" height="24" rx="6"/>
+
+    <rect x="385" y="860" width="24" height="24" rx="6"/>
+    <rect x="457" y="860" width="24" height="24" rx="6"/>
+    <rect x="493" y="860" width="24" height="24" rx="6"/>
+    <rect x="565" y="860" width="24" height="24" rx="6"/>
+    <rect x="601" y="860" width="24" height="24" rx="6"/>
+  </g>
+  <g fill="#34E3C0" fill-opacity="0.26">
+    <rect x="385" y="800" width="24" height="24" rx="6"/>
+    <rect x="493" y="800" width="24" height="24" rx="6"/>
+    <rect x="565" y="800" width="24" height="24" rx="6"/>
+    <rect x="349" y="860" width="24" height="24" rx="6"/>
+    <rect x="421" y="860" width="24" height="24" rx="6"/>
+    <rect x="529" y="860" width="24" height="24" rx="6"/>
+    <rect x="637" y="860" width="24" height="24" rx="6"/>
+  </g>
+</svg>

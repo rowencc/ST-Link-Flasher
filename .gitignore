@@ -1,0 +1,25 @@
+# 构建中间产物
+build/
+.build/
+*.o
+*.dSYM/
+AppIcon.iconset/
+*.iconset/
+DerivedData/
+
+# 渲染与打包中间产物（build.sh 会在 build/ 生成，这里再兜底一次）
+*.icns
+*.png
+*.app/
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.xcuserstate
+xcuserdata/
+
+# 本地临时文件
+*.log
+*~
