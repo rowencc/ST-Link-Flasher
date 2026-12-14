@@ -665,6 +665,8 @@ struct ContentView: View {
                 }
             }
 
+            toolchainRow
+
             if !hardwareFields.isEmpty {
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 150, maximum: 280), spacing: 8, alignment: .leading)],
@@ -737,6 +739,65 @@ struct ContentView: View {
                     ProbeReader(key: probeKey)
                 }
             }
+        )
+    }
+
+    /// 工具链状态：正常时一行灰字（如「工具链：内置 v2.23.0」），缺失时给出下载入口与重新检测
+    private var toolchainRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: vm.toolchainAvailable ? "shippingbox.fill" : "shippingbox")
+                    .font(.system(size: 11))
+                    .foregroundStyle(vm.toolchainAvailable ? Color.secondary : Color.red)
+                Text(vm.toolchain.summaryText)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(vm.toolchainAvailable ? Color.secondary : Color.red)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(vm.toolchain.detailText)
+                if vm.toolchainAvailable {
+                    Text(vm.toolchain.path ?? "")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    vm.refreshToolchain()
+                } label: {
+                    HStack(spacing: 3) {
+                        if vm.toolchainChecking {
+                            ProgressView().controlSize(.mini)
+                        }
+                        Text("重新检测")
+                            .font(.system(size: 10))
+                            .lineLimit(1)
+                    }
+                }
+                .buttonStyle(.borderless)
+                .disabled(vm.toolchainChecking)
+            }
+
+            if !vm.toolchainAvailable {
+                HStack(alignment: .top, spacing: 8) {
+                    Button("下载官方 STM32CubeProgrammer") {
+                        vm.openToolchainDownloadPage()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    Text("安装后点击「重新检测」。ST-LINK 在 macOS 使用系统原生 USB 驱动，无需安装驱动；也可用环境变量 STLINK_CLI_PATH 指定自定义路径。")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(vm.toolchainAvailable ? Color.secondary.opacity(0.08) : Color.red.opacity(0.08))
         )
     }
 

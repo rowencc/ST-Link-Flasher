@@ -89,6 +89,12 @@ final class FlasherViewModel: ObservableObject {
     @Published var showSummary = false
     @Published var isDropTargeted = false
 
+    // 工具链（STM32_Programmer_CLI + 依赖）
+    /// 当前解析到的工具链状态：来源（内置/系统/PATH/自定义/未找到）、版本、路径
+    @Published var toolchain: ToolchainStatus = ToolchainResolver.current()
+    /// 「重新检测」进行中
+    @Published var toolchainChecking = false
+
     private let runner = CLIRunner()
     private var flashFailureStage: String?
     private var flashFailureReason: String?
@@ -98,6 +104,44 @@ final class FlasherViewModel: ObservableObject {
     private var didScheduleInitialRead = false
     /// 烧录前若状态未读取，先自动读取一次，成功后继续烧录
     private var pendingFlashAfterDetect = false
+
+    init() {
+        // 启动时把解析结果同步给自检/探针（uicheck 会打印这一项）
+        AppEnvironment.lastToolchainText = toolchain.selftestText
+    }
+
+    // MARK: 工具链
+
+    /// UI 摘要：`工具链：内置 v2.23.0` / `未检测到工具链`
+    var toolchainSummaryText: String { toolchain.summaryText }
+    var toolchainAvailable: Bool { toolchain.isAvailable }
+    var toolchainDownloadURL: URL { URL(string: ToolchainResolver.downloadPage)! }
+
+    /// 「重新检测」：强制重新探测 自定义 / 内置 / 系统 / PATH
+    func refreshToolchain() {
+        guard !toolchainChecking else { return }
+        toolchainChecking = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let status = ToolchainResolver.current(refresh: true)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.toolchainChecking = false
+                self.toolchain = status
+                AppEnvironment.lastToolchainText = status.selftestText
+                self.appendLog("工具链重新检测：\(status.detailText)", stage: .idle, isError: !status.isAvailable)
+                // 缺失后重新检测到可用工具链：顺带刷新一次设备状态，避免停留在「无工具链」失败态
+                if status.isAvailable, self.deviceState == .disconnected, !self.isFlashing, !self.isDetecting {
+                    self.detectDevice(trigger: "工具链就绪后刷新")
+                }
+            }
+        }
+    }
+
+    /// 打开官方下载页。仅打开浏览器，不做静默下载、不静默安装、不调用任何安装器。
+    func openToolchainDownloadPage() {
+        NSWorkspace.shared.open(toolchainDownloadURL)
+        appendLog("已在浏览器打开 STM32CubeProgrammer 官方下载页，安装完成后点击「重新检测」", stage: .idle)
+    }
 
     // MARK: 派生状态
 
@@ -147,6 +191,9 @@ final class FlasherViewModel: ObservableObject {
     }
 
     var disabledReason: String {
+        if !toolchain.isAvailable {
+            return "未检测到工具链：请点击「下载官方 STM32CubeProgrammer」安装，或在环境变量 STLINK_CLI_PATH 指定自定义路径后点击「重新检测」"
+        }
         if firmware == nil {
             return firmwareError == nil ? "请先拖入或选择固件文件" : "请先修正固件识别问题"
         }
@@ -504,6 +551,12 @@ final class FlasherViewModel: ObservableObject {
     // MARK: 烧录
 
     func flash() {
+        // 前置校验：未找到工具链时禁止开始烧写，并给出明确原因
+        guard toolchain.isAvailable else {
+            stageDetail = "未检测到工具链，无法烧写"
+            appendLog("烧录未开始：\(toolchain.summaryText)。请点击「下载官方 STM32CubeProgrammer」安装后重新检测，或用 STLINK_CLI_PATH 指定自定义路径", stage: .idle, isError: true)
+            return
+        }
         guard firmware != nil, !isFlashing, !isDetecting, !firmwareLoading else { return }
 
         // 状态未读取：先自动读取一次，再按读取结果决定是否真正开始烧录

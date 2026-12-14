@@ -22,6 +22,7 @@
 - **实时日志**：CLI 的 stdout / stderr 双通道按行聚合，带时间戳、按阶段着色，错误行标红，可一键清空。
 - **窗口高度自适应**：窗口高度跟随内容自然高度，上限为屏幕可用高度的 85%，最小内容高度 412pt；用户手动调整过高度后不再自动压缩；首次应用前隐藏窗口以避免高度跳动。
 - **宽屏 / 窄屏布局**：可用宽度 ≥ 860pt 时左右两栏（左：固件卡 + 硬件状态卡，右：操作区 + 日志卡），否则竖向堆叠；双栏自动等高，日志区在剩余空间内弹性填充。
+- **内置工具链**：app 自带 STM32CubeProgrammer CLI，开箱即用；界面显示工具链来源与版本，缺失时提供「下载官方 STM32CubeProgrammer」与「重新检测」入口，未找到时禁止开始烧写。
 
 ## 环境要求
 
@@ -30,15 +31,54 @@
 | 操作系统 | macOS 13.0 及以上（`LSMinimumSystemVersion = 13.0`） |
 | 架构 | arm64（`build.sh` 固定 `-target arm64-apple-macos13.0`） |
 | 编译工具 | Xcode Command Line Tools 中的 `swiftc`（SwiftUI / AppKit 框架随系统提供） |
-| 运行时依赖 | STM32CubeProgrammer，且 CLI 必须位于下方固定路径 |
+| 运行时依赖 | 无（app 已内置 STM32CubeProgrammer CLI 工具链，开箱即用） |
 
-程序使用的 CLI 路径为硬编码常量（`CLIRunner.cliPath`），不做注册表式查找：
+## 内置工具链与环境要求
 
+app 自带完整的 STM32CubeProgrammer 命令行工具链，**新机器上装好 app 即可直接使用**，无需另行安装 STM32CubeProgrammer。
+
+- 内置位置：`烧录工具.app/Contents/Resources/toolchain/`
+- 内置内容：`STM32_Programmer_CLI` + `libCubeProgrammer_API.dylib`、`libFileManager.dylib`、`libcrypto.3.dylib`、`libusb-1.0.0.dylib`、`libSTLinkUSBDriver.dylib`、`libhsmp11.dylib`、`QtCore/QtNetwork/QtQml/QtSerialPort/QtXml` 五个 framework，以及完整 `FlashLoader` 目录（烧写算法依赖，必须完整保留）
+- 体积：工具链约 56 MB / 118 个文件，app 整体约 60 MB
+- 版本：`STM32CubeProgrammer v2.23.0`
+
+CLI 来源解析优先级（`Toolchain.swift` 中的 `ToolchainResolver`，结果会缓存，点「重新检测」会强制刷新）：
+
+| 优先级 | 来源 | 判定方式 |
+| --- | --- | --- |
+| 1 | 自定义 | 环境变量 `STLINK_CLI_PATH` 或 UserDefaults `STLINKCustomCLIPath`，可指向可执行文件或所在目录 |
+| 2 | 内置 | `Bundle.main.resourceURL/toolchain/STM32_Programmer_CLI` |
+| 3 | 系统 | `/Applications` 下 STM32CubeProgrammer.app 内的 CLI（含常见变体路径扫描） |
+| 4 | PATH | 在 `PATH` 各目录中查找 `STM32_Programmer_CLI` |
+| 5 | 未找到 | 以上均不可用 → 界面显示「未检测到工具链」 |
+
+界面展示：硬件状态卡首行显示 `工具链：内置 v2.23.0`（含来源、版本、路径，右侧有「重新检测」）；该状态同时输出到 `--selftest` / `--uicheck` 的 `toolchain` 行，便于排障。
+
+**二进制不入库**：STM32CubeProgrammer 属 ST 专有软件，`.gitignore` 已排除 `toolchain/`、`STM32_Programmer_CLI`、`*.dylib`、`*.framework/`、`FlashLoader/`。仓库只保留构建脚本，`build.sh` 在构建时从本机 `/Applications` 下的 STM32CubeProgrammer 复制工具链。
+
+**许可提醒**：内置工具链来自 STMicroelectronics STM32CubeProgrammer，其使用与再分发受 ST 许可协议约束（随安装包的 `SLA0044` 等条款）。本仓库不收录任何 ST 二进制，自行打包并分发给第三方前请确认符合 ST 的许可条款。
+
+**驱动说明**：ST-LINK 在 macOS 上通过系统原生 USB 驱动工作，**无需安装任何驱动**。app 不提供、也不会伪造「驱动安装」功能。
+
+## 工具链缺失时怎么办
+
+若 app 构建时未内置工具链（例如用 `bash build.sh --no-toolchain` 构建），且系统、PATH 中也没有 CLI：
+
+1. 界面硬件状态卡会显示红色「未检测到工具链」，烧写按钮禁用并提示原因（不会静默联网下载、不会静默调用安装器）。
+2. 点「下载官方 STM32CubeProgrammer」打开官方页面 <https://www.st.com/en/development-tools/stm32cubeprog.html>，下载并安装官方安装包。
+3. 安装完成后回到 app 点「重新检测」，工具链来源会变为「系统」。
+4. 也可直接指定自定义路径（优先级最高）：
+
+```bash
+# 方式一：环境变量（可指到 bin 目录，也可指到可执行文件）
+export STLINK_CLI_PATH="/Applications/STMicroelectronics/STM32Cube/STM32CubeProgrammer/STM32CubeProgrammer.app/Contents/Resources/bin"
+
+# 方式二：写入 UserDefaults，持久生效
+defaults write com.rowen.stlink.flasher STLINKCustomCLIPath \
+  "/Applications/STMicroelectronics/STM32Cube/STM32CubeProgrammer/STM32CubeProgrammer.app/Contents/Resources/bin"
 ```
-/Applications/STMicroelectronics/STM32Cube/STM32CubeProgrammer/STM32CubeProgrammer.app/Contents/Resources/bin/STM32_Programmer_CLI
-```
 
-启动探测前用 `FileManager.default.isExecutableFile(atPath:)` 检查该路径是否可执行，不可执行则提示「未找到 STM32_Programmer_CLI，请确认 STM32CubeProgrammer 已安装」。ST-LINK 驱动由 STM32CubeProgrammer 安装包提供。
+5. 设置后重启 app（或点「重新检测」），来源显示为「自定义」，即可正常烧写。
 
 ## 构建方式
 
@@ -56,13 +96,23 @@ cd <仓库父目录>
 bash ST-Link-Flasher/build.sh
 ```
 
+构建参数（可选）：
+
+| 参数 | 行为 |
+| --- | --- |
+| 无参数（默认 auto） | 本机装有 STM32CubeProgrammer 则打包内置工具链；未装则仅输出警告「未找到系统 STM32CubeProgrammer，本次构建不含内置工具链」，继续产出轻量 app |
+| `--with-toolchain` | 强制要求内置工具链，本机未安装则报错退出（退出码 3），避免误产出不含工具链的包 |
+| `--no-toolchain` | 跳过内置工具链，产出约 3 MB 的轻量 app（运行时依赖用户自装或自定义路径） |
+
 脚本行为（`set -euo pipefail`）：
 
 1. `SRC_DIR` = 脚本所在目录，`OUT_DIR` = 其父目录，`BUILD_DIR = $OUT_DIR/build`，产物 bundle 为 `$OUT_DIR/烧录工具.app`，二进制为 `$BUILD_DIR/STLinkFlasher`。
 2. 编译：`swiftc -O -target arm64-apple-macos13.0 -framework SwiftUI -framework AppKit "$SRC_DIR"/*.swift -o "$BIN"`。
 3. 图标：将 `AppIcon.svg` 渲染为 PNG，渲染器按优先级依次尝试 `rsvg-convert` → Python `cairosvg` → Google Chrome headless → `qlmanage`；再用 `sips` 生成各尺寸 iconset，最后由 `iconutil -c icns` 合成 `AppIcon.icns`。
 4. 打包：复制二进制、`Info.plist`、`AppIcon.icns`、`AppIcon.svg` 进 bundle，写入 `PkgInfo`（`APPL????`），并 `chmod +x`。
-5. 签名与校验：`codesign --force --deep --sign - "$BUNDLE"` 做 ad-hoc 签名，随后 `codesign --verify --verbose=2 "$BUNDLE"` 校验。
+5. 内置工具链：探测本机 STM32CubeProgrammer 的 `bin` 目录（优先官方默认路径，其次常见位置，最后在 `/Applications` 内按 `STM32CubeProgrammer.app` 兜底搜索），复制前述精简集合到 `Contents/Resources/toolchain/`，保留可执行权限，并打印文件数与体积。
+6. ad-hoc 签名：先对工具链内每个 dylib / framework 内部二进制 / CLI 逐个 `codesign --force --sign -`，再对 `.app` 整体 `--deep` 签名。（ST 随包的 Qt framework 是精简布局，只有 `Versions/A/<name>`，没有 `Info.plist`，因此只签内部二进制，不把 framework 目录当作 bundle 签名。）
+7. 校验：`codesign --verify --deep --verbose=2` 必须通过；随后打印图标、工具链明细、工具链体积与文件数，并直接运行内置 CLI 的 `--version` 验证可执行。
 
 最终产物：`<仓库父目录>/烧录工具.app`，可双击直接运行（ad-hoc 签名，换机分发后可能需要重新签名）。`build/` 目录与 `*.app`、`*.png`、`*.icns` 均被 `.gitignore` 排除，不入库。
 
@@ -111,7 +161,7 @@ bash ST-Link-Flasher/build.sh
 
 | 参数 | 作用 | 退出码 |
 | --- | --- | --- |
-| `--selftest` | 无界面自检：打印 CLI 路径、是否安装、探测输出与 `DeviceParser` 解析结果（探测超时 40 秒） | 设备健康 0，否则 2 |
+| `--selftest` | 无界面自检：打印 CLI 路径、是否安装、工具链来源/版本（toolchain 行）、探测输出与 `DeviceParser` 解析结果（探测超时 40 秒） | 设备健康 0，否则 2 |
 | `--refreshcheck` | 设备读取链路无界面回归：首读、串行化、日志、手动刷新与失败注入 | 通过 0，失败 2 |
 | `--parsecheck=<path>` | 单独解析指定固件并输出结果 | 成功 0，异常 1 |
 | `--flowcheck=<path>` | 加载固件 → 探测设备 → 判定 `canFlash`（非日志回放） | `canFlash` 为真 0，否则 2 |
@@ -144,6 +194,7 @@ ST-Link-Flasher/
 ├── Firmware.swift         HEX / BIN 解析与校验（FirmwareInfo、HexParser、FirmwareParseError）
 ├── Device.swift           设备字段解析（ANSI 清理、键值映射、健康判定、失败原因归类）
 ├── CLIRunner.swift        STM32_Programmer_CLI 进程封装（Pipe 双通道、按行回调、超时与取消）
+├── Toolchain.swift        工具链解析：自定义 → 内置 → 系统 → PATH，来源/版本/路径与缓存
 ├── DeviceReadCheck.swift  设备读取链路无界面回归（--refreshcheck）
 ├── LayoutProbe.swift      布局探针与自检环境变量（最小高度、85% 上限、模拟失败注入）
 ├── Info.plist             Bundle 配置（ID、显示名、版本、最低系统、图标、分类）
@@ -160,7 +211,7 @@ Bundle 配置（`Info.plist`）：`CFBundleIdentifier = com.rowen.stlink.flasher
 
 - 仅支持 arm64，未提供 Intel 或通用二进制构建。
 - 仅支持 STM32 片上 Flash 区域（`0x08000000` 起），不支持外部存储器或 QSPI 地址空间。
-- STM32CubeProgrammer 的 CLI 路径为硬编码，非默认安装位置无法识别。
+- CLI 路径按「自定义 → 内置 → 系统 → PATH」解析，内置工具链仅覆盖精简集合（不含 STM32CubeProgrammer 的 GUI、Java 相关与 Stereo/其他芯片支持文件）；如遇特殊芯片或新版本需求，需用 `STLINK_CLI_PATH` 指向本机完整安装。
 - 采用 ad-hoc 签名（`--sign -`），分发给其他机器后可能需要重新签名才能绕过 Gatekeeper。
 - 一次只在单窗口内操作单个固件、单块目标板，不提供批量化或命令行烧写模式。
 

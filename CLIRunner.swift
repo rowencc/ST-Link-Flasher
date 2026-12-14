@@ -61,10 +61,17 @@ final class OutputCollector {
 // MARK: - STM32_Programmer_CLI 进程封装
 
 final class CLIRunner {
-    static let cliPath = "/Applications/STMicroelectronics/STM32Cube/STM32CubeProgrammer/STM32CubeProgrammer.app/Contents/Resources/bin/STM32_Programmer_CLI"
+    /// 当前实际使用的 CLI 路径（由 ToolchainResolver 按 自定义 → 内置 → 系统 → PATH 解析）
+    static var cliPath: String {
+        ToolchainResolver.current().path ?? "(未找到)"
+    }
+
+    static var toolchain: ToolchainStatus {
+        ToolchainResolver.current()
+    }
 
     static var isInstalled: Bool {
-        FileManager.default.isExecutableFile(atPath: cliPath)
+        ToolchainResolver.current().isAvailable
     }
 
     private let lock = NSLock()
@@ -76,8 +83,14 @@ final class CLIRunner {
              onLine: @escaping (String) -> Void,
              completion: @escaping (Int32, String?, String) -> Void) {
 
+        let status = ToolchainResolver.current()
+        guard let cliPath = status.path, status.isAvailable else {
+            completion(-1, "未检测到 STM32CubeProgrammer 工具链（内置工具链缺失，且系统未安装）", "")
+            return
+        }
+
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: Self.cliPath)
+        process.executableURL = URL(fileURLWithPath: cliPath)
         process.arguments = arguments
 
         var environment = ProcessInfo.processInfo.environment

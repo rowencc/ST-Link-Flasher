@@ -284,6 +284,9 @@ enum SelfTest {
     static func runAndExit() -> Never {
         print("[selftest] CLI path: \(CLIRunner.cliPath)")
         print("[selftest] CLI installed: \(CLIRunner.isInstalled)")
+        let toolchain = ToolchainResolver.current(refresh: true)
+        print("[selftest] toolchain: \(toolchain.selftestText)")
+        print("[selftest] toolchain summary: \(toolchain.summaryText)")
 
         let runner = CLIRunner()
         let semaphore = DispatchSemaphore(value: 0)
@@ -572,6 +575,7 @@ enum SelfTest {
         }
 
         print("[uicheck] device state=\(AppEnvironment.lastDeviceStateText) summary=\(AppEnvironment.lastDeviceSummary)")
+        print("[uicheck] toolchain \(AppEnvironment.lastToolchainText)")
         if CommandLine.arguments.contains("--requiredevice") && AppEnvironment.lastDeviceStateText != "connected" {
             reasons.append("device-not-connected")
         }

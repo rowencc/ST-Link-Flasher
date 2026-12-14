@@ -36,6 +36,11 @@ enum AppEnvironment {
     /// 最近一次读取到的字段摘要，供 uicheck 输出
     static var lastDeviceSummary = "none"
 
+    // MARK: - 工具链（自检/探针）
+
+    /// 最近一次解析到的工具链状态摘要：`source=内置 version=2.23.0 path=...`，供 uicheck/launch 输出
+    static var lastToolchainText = "source=未找到 version=unknown path=none"
+
     /// 计算窗口高度上限（可用高度 * 0.85，模拟值优先）
     static func maxWindowHeight(visibleHeight: CGFloat) -> CGFloat {
         let visible = simulatedVisibleHeight ?? visibleHeight

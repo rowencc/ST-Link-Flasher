@@ -20,6 +20,14 @@ Thumbs.db
 *.xcuserstate
 xcuserdata/
 
+# 内置工具链二进制（STM32CubeProgrammer 属 ST 专有软件，不入公开仓库，避免再分发合规风险）
+# build.sh 会在构建时从本机 /Applications 下的 STM32CubeProgrammer 复制
+toolchain/
+STM32_Programmer_CLI
+*.dylib
+*.framework/
+FlashLoader/
+
 # 本地临时文件
 *.log
 *~
