@@ -28,6 +28,12 @@ STM32_Programmer_CLI
 *.framework/
 FlashLoader/
 
+# 内置器件数据库（Data_Base 含 ST 专有器件定义 XML，同样不入公开仓库）
+# build.sh 构建时从本机 STM32CubeProgrammer 安装的 Contents/Resources/Data_Base 复制，
+# 或用 --database=<dir> / DATABASE_DIR 指定来源
+Data_Base/
+STM32_Prog_DB_*.xml
+
 # 内置固件（一年限时版 / 永久版 hex 属产品固件，不入仓库）
 # build.sh 构建时用 --firmware-limited / --firmware-permanent（默认取交接目录）注入到 App 的 Contents/Resources/firmware/
 firmware/

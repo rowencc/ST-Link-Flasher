@@ -294,6 +294,13 @@ enum SelfTest {
         let toolchain = ToolchainResolver.current(refresh: true)
         print("[selftest] toolchain: \(toolchain.selftestText)")
         print("[selftest] toolchain summary: \(toolchain.summaryText)")
+        print("[selftest] database: \(toolchain.database.summaryText)")
+        print("[selftest] readyForDevice: \(toolchain.isReadyForDevice)")
+        if !toolchain.database.isAvailable {
+            print("[selftest] database error: \(ToolchainResolver.databaseMissingHint)")
+            print("[selftest] healthy=false (器件数据库缺失，跳过硬件探测)")
+            exit(3)
+        }
 
         let runner = CLIRunner()
         let semaphore = DispatchSemaphore(value: 0)

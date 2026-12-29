@@ -22,7 +22,8 @@
 - **实时日志**：CLI 的 stdout / stderr 双通道按行聚合，带时间戳、按阶段着色，错误行标红，可一键清空。
 - **窗口高度自适应**：窗口高度跟随内容自然高度，上限为屏幕可用高度的 85%，最小内容高度 412pt；用户手动调整过高度后不再自动压缩；首次应用前隐藏窗口以避免高度跳动。
 - **宽屏 / 窄屏布局**：可用宽度 ≥ 860pt 时左右两栏（左：固件卡 + 硬件状态卡，右：操作区 + 日志卡），否则竖向堆叠；双栏自动等高，日志区在剩余空间内弹性填充。
-- **内置工具链**：app 自带 STM32CubeProgrammer CLI，开箱即用；界面显示工具链来源与版本，缺失时提供「下载官方 STM32CubeProgrammer」与「重新检测」入口，未找到时禁止开始烧写。
+- **内置工具链**：app 自带 STM32CubeProgrammer CLI 与器件数据库 `Data_Base`，开箱即用；界面显示工具链来源与版本、数据库就绪状态，缺失时提供「下载官方 STM32CubeProgrammer」与「重新检测」入口，工具链或数据库任一缺失都禁止开始烧写。
+- **器件数据库校验**：启动与「重新检测」时统计 `Data_Base` 下的 `STM32_Prog_DB_*.xml` 数量，缺失或为空时硬件状态卡显示「器件数据库缺失」并以红字提示原因，避免把数据库问题误判成 ST-LINK / 接线故障。
 - **内置固件版本选择**：固件卡顶部提供「一年限时版 / 永久版 / 本地文件」三段式来源选择，默认选中「一年限时版」。两个内置版本随 app 打包，选中即自动载入并完成解析识别，无需准备外部文件；切换版本会立即清空旧固件并重新解析，烧录与探测进行中则锁定不可切换。固件卡显示「固件来源」与「版本」（`Host+OTG V3.0`），运行日志同步记录所用来源。原有的拖拽 / 选择本地固件流程完全保留。
 
 ## 内置固件（一年限时版 / 永久版）
@@ -76,8 +77,34 @@ app 自带完整的 STM32CubeProgrammer 命令行工具链，**新机器上装�
 
 - 内置位置：`烧录工具.app/Contents/Resources/toolchain/`
 - 内置内容：`STM32_Programmer_CLI` + `libCubeProgrammer_API.dylib`、`libFileManager.dylib`、`libcrypto.3.dylib`、`libusb-1.0.0.dylib`、`libSTLinkUSBDriver.dylib`、`libhsmp11.dylib`、`QtCore/QtNetwork/QtQml/QtSerialPort/QtXml` 五个 framework，以及完整 `FlashLoader` 目录（烧写算法依赖，必须完整保留）
-- 体积：工具链约 56 MB / 118 个文件，app 整体约 60 MB
+- 体积：工具链约 56 MB / 118 个文件，器件数据库约 5.1 MB / 104 个 XML，app 整体约 65 MB
 - 版本：`STM32CubeProgrammer v2.23.0`
+
+### 器件数据库（Data_Base）必须与工具链同级
+
+`STM32_Programmer_CLI` 固定按 **`<CLI 所在目录>/../Data_Base`** 查找器件定义 XML（`STM32_Prog_DB_0x*.xml`）。只打包 `toolchain/` 而不打包 `Data_Base` 时，CLI 仍能连上 ST-LINK 读出 `ST-LINK SN` / `ST-LINK FW` / 电压，但会报：
+
+```text
+Error: Unable to list supported devices
+Error: Cannot identify the device
+```
+
+界面表现就是「ST-LINK 已连接、但读不到目标 MCU」。因此 app 把数据库放在与 `toolchain` **同级**的位置：
+
+- 内置位置：`烧录工具.app/Contents/Resources/Data_Base/`
+- 内容：约 5.1 MB、104 个器件定义 XML（`STM32_Prog_DB_0x*.xml` 等）
+- 来源：本机 STM32CubeProgrammer 安装的 `STM32CubeProgrammer.app/Contents/Resources/Data_Base`
+- 构建参数：默认 `auto`（找到就打，找不到仅告警）；`--with-database` 强制要求（缺失则退出码 3）；`--no-database` 跳过；`--database=<dir>` 或环境变量 `DATABASE_DIR` 指定来源目录
+
+数据库查找顺序（`Toolchain.swift` 的 `ToolchainResolver.databaseStatus(forCLIPath:)`，与 CLI 自身规则一致）：
+
+| 优先级 | 来源 | 判定方式 |
+| --- | --- | --- |
+| 1 | 自定义 | 环境变量 `STLINK_DATABASE_PATH` 或 UserDefaults `STLINKDatabasePath`，可指向 `Data_Base` 目录或其父目录 |
+| 2 | 同级目录 | `<CLI 所在目录>/../Data_Base`（内置即为 `Contents/Resources/Data_Base`） |
+| 3 | 缺失 | 以上均无有效 XML → 界面显示「器件数据库缺失」，禁止读取芯片与烧写 |
+
+**不静默降级**：数据库缺失时，`canFlash` 返回 false、硬件状态卡显示「器件数据库缺失」、读取设备前直接提示「器件数据库缺失：未找到 Data_Base 目录或其中没有 `STM32_Prog_DB_*.xml` 器件定义，无法识别目标芯片」，`--selftest` 以退出码 3 结束并打印 `database error`，避免把数据库问题误判成硬件故障。
 
 CLI 来源解析优先级（`Toolchain.swift` 中的 `ToolchainResolver`，结果会缓存，点「重新检测」会强制刷新）：
 
@@ -91,7 +118,7 @@ CLI 来源解析优先级（`Toolchain.swift` 中的 `ToolchainResolver`，结�
 
 界面展示：硬件状态卡首行显示 `工具链：内置 v2.23.0`（含来源、版本、路径，右侧有「重新检测」）；该状态同时输出到 `--selftest` / `--uicheck` 的 `toolchain` 行，便于排障。
 
-**二进制不入库**：STM32CubeProgrammer 属 ST 专有软件，`.gitignore` 已排除 `toolchain/`、`STM32_Programmer_CLI`、`*.dylib`、`*.framework/`、`FlashLoader/`。仓库只保留构建脚本，`build.sh` 在构建时从本机 `/Applications` 下的 STM32CubeProgrammer 复制工具链。
+**二进制不入库**：STM32CubeProgrammer 属 ST 专有软件，`.gitignore` 已排除 `toolchain/`、`STM32_Programmer_CLI`、`*.dylib`、`*.framework/`、`FlashLoader/`，以及器件数据库 `Data_Base/`、`STM32_Prog_DB_*.xml`。仓库只保留构建脚本，`build.sh` 在构建时从本机 `/Applications` 下的 STM32CubeProgrammer 复制工具链与数据库。
 
 **许可提醒**：内置工具链来自 STMicroelectronics STM32CubeProgrammer，其使用与再分发受 ST 许可协议约束（随安装包的 `SLA0044` 等条款）。本仓库不收录任何 ST 二进制，自行打包并分发给第三方前请确认符合 ST 的许可条款。
 
@@ -117,6 +144,16 @@ defaults write com.rowen.stlink.flasher STLINKCustomCLIPath \
 
 5. 设置后重启 app（或点「重新检测」），来源显示为「自定义」，即可正常烧写。
 
+若工具链存在但器件数据库缺失（用 `--no-database` 构建，或内置目录被裁剪），硬件状态卡会显示红色「器件数据库缺失」，读取与烧写同样被禁止。此时不需要重装 STM32CubeProgrammer，可用以下任一方式恢复：
+
+```bash
+# 方式一：重新构建时打包数据库（默认 auto 即会从本机 STM32CubeProgrammer 复制）
+bash build.sh --with-database
+
+# 方式二：运行时借用系统安装里的 Data_Base
+export STLINK_DATABASE_PATH="/Applications/STMicroelectronics/STM32Cube/STM32CubeProgrammer/STM32CubeProgrammer.app/Contents/Resources/Data_Base"
+```
+
 ## 构建方式
 
 构建脚本为仓库内的 `build.sh`，**依赖目录层级**：脚本以自身所在目录为 `SRC_DIR`，其父目录为输出目录。因此必须从仓库父目录调用：
@@ -140,6 +177,9 @@ bash ST-Link-Flasher/build.sh
 | 无参数（默认 auto） | 本机装有 STM32CubeProgrammer 则打包内置工具链；未装则仅输出警告「未找到系统 STM32CubeProgrammer，本次构建不含内置工具链」，继续产出轻量 app |
 | `--with-toolchain` | 强制要求内置工具链，本机未安装则报错退出（退出码 3），避免误产出不含工具链的包 |
 | `--no-toolchain` | 跳过内置工具链，产出约 3 MB 的轻量 app（运行时依赖用户自装或自定义路径） |
+| `--with-database` | 强制要求内置器件数据库 `Data_Base`，未找到或缺 XML 则报错退出（退出码 3） |
+| `--no-database` | 跳过内置器件数据库（此时 app 无法识别目标 MCU，自检会明确报「器件数据库缺失」） |
+| `--database=<dir>` | 指定 `Data_Base` 目录（默认从本机 STM32CubeProgrammer 安装中探测） |
 | `--with-firmware` | 强制要求内置两版固件，任一 hex 缺失则报错退出（退出码 4） |
 | `--no-firmware` | 跳过内置固件，产出不含固件的 app（来源选择器只剩「本地文件」可用） |
 | `--firmware-limited=<hex>` | 指定「一年限时版」固件源文件路径 |
@@ -155,8 +195,9 @@ bash ST-Link-Flasher/build.sh
 4. 打包：复制二进制、`Info.plist`、`AppIcon.icns`、`AppIcon.svg` 进 bundle，写入 `PkgInfo`（`APPL????`），并 `chmod +x`。
 5. 内置固件：把两份 hex 复制为 `Contents/Resources/firmware/firmware-limited.hex` 与 `firmware-permanent.hex`，打印目录明细并调用 `--fwcheck` 自检两版均可解析（自检失败只告警，不中止构建）。
 6. 内置工具链：探测本机 STM32CubeProgrammer 的 `bin` 目录（优先官方默认路径，其次常见位置，最后在 `/Applications` 内按 `STM32CubeProgrammer.app` 兜底搜索），复制前述精简集合到 `Contents/Resources/toolchain/`，保留可执行权限，并打印文件数与体积。
-7. ad-hoc 签名：先对工具链内每个 dylib / framework 内部二进制 / CLI 逐个 `codesign --force --sign -`，再对 `.app` 整体 `--deep` 签名。（ST 随包的 Qt framework 是精简布局，只有 `Versions/A/<name>`，没有 `Info.plist`，因此只签内部二进制，不把 framework 目录当作 bundle 签名。）
-8. 校验：`codesign --verify --deep --verbose=2` 必须通过；随后打印图标、内置固件明细与自检结果、工具链明细、工具链体积与文件数，并直接运行内置 CLI 的 `--version` 验证可执行。
+7. 内置器件数据库：按 `--database=` 显式目录 → 工具链 `bin` 的 `../Data_Base` → `/Applications` 下 STM32CubeProgrammer 安装的 `Contents/Resources/Data_Base` 顺序探测，复制到 `Contents/Resources/Data_Base/`（与 `toolchain` 同级，满足 CLI 的 `<CLI 目录>/../Data_Base` 规则），清除 `.DS_Store` 并打印文件数、器件 XML 数与体积；无有效 XML 时按 `--with-database` 中止构建，`auto` 下告警并提示「产物不可用于识别芯片」。
+8. ad-hoc 签名：先对工具链内每个 dylib / framework 内部二进制 / CLI 逐个 `codesign --force --sign -`，再对 `.app` 整体 `--deep` 签名。（ST 随包的 Qt framework 是精简布局，只有 `Versions/A/<name>`，没有 `Info.plist`，因此只签内部二进制，不把 framework 目录当作 bundle 签名。）
+9. 校验：`codesign --verify --deep --verbose=2` 必须通过；随后打印图标、内置固件明细与自检结果、工具链明细、工具链体积与文件数、器件数据库明细与器件 XML 数，并直接运行内置 CLI 的 `--version` 验证可执行。
 
 最终产物：`<仓库父目录>/烧录工具.app`，可双击直接运行（ad-hoc 签名，换机分发后可能需要重新签名）。`build/` 目录与 `*.app`、`*.png`、`*.icns` 均被 `.gitignore` 排除，不入库。
 
@@ -205,7 +246,7 @@ bash ST-Link-Flasher/build.sh
 
 | 参数 | 作用 | 退出码 |
 | --- | --- | --- |
-| `--selftest` | 无界面自检：打印 CLI 路径、是否安装、工具链来源/版本（toolchain 行）、探测输出与 `DeviceParser` 解析结果（探测超时 40 秒） | 设备健康 0，否则 2 |
+| `--selftest` | 无界面自检：打印 CLI 路径、是否安装、工具链来源/版本与数据库状态（`toolchain` / `database` / `readyForDevice` 行）、探测输出与 `DeviceParser` 解析结果（探测超时 40 秒） | 设备健康 0；器件数据库缺失 3（不探测硬件）；其他失败 2 |
 | `--refreshcheck` | 设备读取链路无界面回归：首读、串行化、日志、手动刷新与失败注入 | 通过 0，失败 2 |
 | `--parsecheck=<path>` | 单独解析指定固件并输出结果 | 成功 0，异常 1 |
 | `--flowcheck=<path>` | 加载固件 → 探测设备 → 判定 `canFlash`（非日志回放） | `canFlash` 为真 0，否则 2 |
@@ -229,6 +270,8 @@ bash ST-Link-Flasher/build.sh
 环境变量：
 
 - `MARVIS_LAUNCH_SHOT=/abs/path.png`：真实启动（不带调试参数）时，窗口出现 3 秒后抓取一次窗口快照，用于取证。
+- `STLINK_CLI_PATH`：自定义 CLI 路径（可指向可执行文件或所在目录），优先级高于内置。
+- `STLINK_DATABASE_PATH`：自定义 `Data_Base` 目录（可指向 `Data_Base` 本身或其父目录），优先级高于 `<CLI>/../Data_Base`。
 - `MARVIS_LAUNCH_EXIT`、`PROBE_DEBUG`：调试辅助开关。
 
 ## 目录结构
@@ -242,7 +285,7 @@ ST-Link-Flasher/
 ├── BuiltinFirmware.swift  内置固件来源枚举与 bundle 内 hex 路径解析（FirmwareSource、BuiltinFirmware）
 ├── Device.swift           设备字段解析（ANSI 清理、键值映射、健康判定、失败原因归类）
 ├── CLIRunner.swift        STM32_Programmer_CLI 进程封装（Pipe 双通道、按行回调、超时与取消）
-├── Toolchain.swift        工具链解析：自定义 → 内置 → 系统 → PATH，来源/版本/路径与缓存
+├── Toolchain.swift        工具链与器件数据库解析：自定义 → 内置 → 系统 → PATH，含 Data_Base 判定与缓存
 ├── DeviceReadCheck.swift  设备读取链路无界面回归（--refreshcheck）
 ├── LayoutProbe.swift      布局探针与自检环境变量（最小高度、85% 上限、模拟失败注入）
 ├── Info.plist             Bundle 配置（ID、显示名、版本、最低系统、图标、分类）
@@ -259,7 +302,7 @@ Bundle 配置（`Info.plist`）：`CFBundleIdentifier = com.rowen.stlink.flasher
 
 - 仅支持 arm64，未提供 Intel 或通用二进制构建。
 - 仅支持 STM32 片上 Flash 区域（`0x08000000` 起），不支持外部存储器或 QSPI 地址空间。
-- CLI 路径按「自定义 → 内置 → 系统 → PATH」解析，内置工具链仅覆盖精简集合（不含 STM32CubeProgrammer 的 GUI、Java 相关与 Stereo/其他芯片支持文件）；如遇特殊芯片或新版本需求，需用 `STLINK_CLI_PATH` 指向本机完整安装。
+- CLI 路径按「自定义 → 内置 → 系统 → PATH」解析，内置工具链仅覆盖精简集合（不含 STM32CubeProgrammer 的 GUI、Java 相关与 Stereo/其他芯片支持文件）；如遇特殊芯片或新版本需求，需用 `STLINK_CLI_PATH` 指向本机完整安装。器件数据库按 `STLINK_DATABASE_PATH` → `<CLI>/../Data_Base` 解析，数据库缺失时无法识别任何目标芯片。
 - 采用 ad-hoc 签名（`--sign -`），分发给其他机器后可能需要重新签名才能绕过 Gatekeeper。
 - 一次只在单窗口内操作单个固件、单块目标板，不提供批量化或命令行烧写模式。
 - 内置固件固定为打包时的两份 hex，app 内不支持在线更新；换版本需重新构建（`build.sh --firmware-limited=... --firmware-permanent=...`）。
@@ -272,7 +315,9 @@ Bundle 配置（`Info.plist`）：`CFBundleIdentifier = com.rowen.stlink.flasher
 | 切换「一年限时版 / 永久版」提示「内置固件缺失」 | 构建时未注入该版本 hex：用 `bash build.sh --with-firmware --firmware-limited=<hex> --firmware-permanent=<hex>` 重新构建；或用 `--fwcheck` 确认 bundle 内容 |
 | 固件来源选择器变灰无法切换 | 正在烧录、探测或解析固件，等待完成后再切换 |
 | 提示未检测到 ST-LINK | 检查 USB 连接与线缆；确认 ST-LINK 未被其他调试软件独占 |
-| 提示未检测到 STM32 目标芯片 | 检查 SWD 接线（SWDIO / SWCLK / GND / 3.3V），确认目标板已上电 |
+| 界面显示「器件数据库缺失」 | 构建时未打包 `Data_Base`：用 `bash build.sh --with-database` 重新构建（自动从本机 STM32CubeProgrammer 复制），或用 `--database=<dir>` / `STLINK_DATABASE_PATH` 指定目录后点「重新检测」 |
+| ST-LINK 已连接但读不到 MCU（`Unable to list supported devices` / `Cannot identify the device`） | 先看硬件状态卡的数据库状态：缺失即为根源，按上一条处理；确认 `Contents/Resources/Data_Base` 下存在 `STM32_Prog_DB_*.xml` |
+| 提示未检测到 STM32 目标芯片 | 数据库已就绪时再检查 SWD 接线（SWDIO / SWCLK / GND / 3.3V），确认目标板已上电 |
 | 提示 ST-LINK 固件过旧 | 用 STM32CubeProgrammer 升级 ST-LINK 固件后重试 |
 | 提示被其他进程独占 / libusb 通信错误 | 关闭其他占用调试器的 IDE 或工具，重新插拔后刷新 |
 | HEX 解析报「缺少 EOF 记录」 | 固件被截断，重新导出完整 HEX |

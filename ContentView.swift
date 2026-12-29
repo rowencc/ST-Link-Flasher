@@ -806,6 +806,15 @@ struct ContentView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
+                if vm.toolchainAvailable {
+                    // 器件数据库（Data_Base）状态：CLI 存在但数据库缺失时明确标红，避免误以为是硬件问题
+                    Text(vm.databaseSummaryText)
+                        .font(.system(size: 10))
+                        .foregroundStyle(vm.databaseAvailable ? Color.secondary : Color.red)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(vm.databaseAvailable ? (vm.toolchain.database.path ?? "") : ToolchainResolver.databaseMissingHint)
+                }
                 Spacer(minLength: 4)
                 Button {
                     vm.refreshToolchain()

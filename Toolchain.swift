@@ -13,6 +13,33 @@ enum ToolchainSource: String {
     var isAvailable: Bool { self != .missing }
 }
 
+// MARK: - 器件数据库（Data_Base）状态
+
+/// STM32_Programmer_CLI 依赖的器件数据库（Data_Base）。
+/// CLI 固定按 `<CLI 目录>/../Data_Base` 查找器件定义 XML；缺失时只能连上 ST-LINK 探针读出 SN / 电压，
+/// 但会报 `Unable to list supported devices` 与 `Cannot identify the device`，即读不到目标 MCU。
+struct DeviceDatabaseStatus {
+    var path: String?
+    /// 命中的器件定义 XML 数量（`STM32_Prog_DB_*.xml`）
+    var fileCount: Int = 0
+    /// 目录存在但没有任何器件定义 XML 的情况，单独标记便于排障
+    var directoryFoundButEmpty: Bool = false
+
+    var isAvailable: Bool { path != nil && fileCount > 0 }
+
+    /// UI 摘要：`器件数据库：已就绪（N 个器件定义）` / `器件数据库缺失`
+    var summaryText: String {
+        if isAvailable { return "器件数据库：已就绪（\(fileCount) 个器件定义）" }
+        if directoryFoundButEmpty { return "器件数据库缺失：目录存在但无器件定义 XML" }
+        return "器件数据库缺失"
+    }
+
+    /// 自检输出用
+    var selftestText: String {
+        "db=\(isAvailable ? "ok" : "missing") files=\(fileCount) path=\(path ?? "none")"
+    }
+}
+
 // MARK: - 工具链状态
 
 struct ToolchainStatus {
@@ -21,8 +48,13 @@ struct ToolchainStatus {
     var version: String?
     /// 解析过程中探测过的候选路径（便于排障与自检输出）
     var searched: [String] = []
+    /// 器件数据库（Data_Base）状态：CLI 可用但没有数据库时依然读不到目标 MCU
+    var database = DeviceDatabaseStatus()
 
     var isAvailable: Bool { source.isAvailable && path != nil }
+
+    /// CLI 可用且器件数据库就绪：只有满足该条件才允许读取芯片与烧写
+    var isReadyForDevice: Bool { isAvailable && database.isAvailable }
 
     var versionText: String {
         guard let version = version, !version.isEmpty else { return "版本未知" }
@@ -36,12 +68,13 @@ struct ToolchainStatus {
 
     /// 详细文案：附带实际路径，用于悬停提示与日志
     var detailText: String {
-        isAvailable ? "\(summaryText) · \(path ?? "")" : "未检测到工具链（已探测内置 / 系统安装 / PATH / 自定义路径）"
+        guard isAvailable else { return "未检测到工具链（已探测内置 / 系统安装 / PATH / 自定义路径）" }
+        return "\(summaryText) · \(database.summaryText) · \(path ?? "")"
     }
 
     /// 自检输出用
     var selftestText: String {
-        "source=\(source.rawValue) version=\(version ?? "unknown") path=\(path ?? "none")"
+        "source=\(source.rawValue) version=\(version ?? "unknown") path=\(path ?? "none") \(database.selftestText)"
     }
 }
 
@@ -58,6 +91,77 @@ enum ToolchainResolver {
     static let defaultsKey = "STLINKCustomCLIPath"
     /// 官方下载页（缺失工具链时引导用户手动安装，不做静默下载/静默安装）
     static let downloadPage = "https://www.st.com/en/development-tools/stm32cubeprog.html"
+
+    // MARK: 器件数据库
+
+    /// CLI 查找器件数据库的目录名：固定为 CLI 目录的上一级同级目录
+    static let databaseDirName = "Data_Base"
+    /// 高级用户覆盖项：直接指定 Data_Base 目录
+    static let databaseEnvKey = "STLINK_DATABASE_PATH"
+    static let databaseDefaultsKey = "STLINKDatabasePath"
+    /// 器件定义 XML 命名前缀
+    static let databaseXMLPrefix = "STM32_Prog_DB_"
+
+    /// 器件数据库缺失时对用户的统一说明（明确报错，不做静默降级）
+    static var databaseMissingHint: String {
+        "器件数据库缺失：未找到 \(databaseDirName) 目录或其中没有 \(databaseXMLPrefix)*.xml 器件定义，无法识别目标芯片。"
+            + "请使用完整构建（--with-database）重新打包，或用环境变量 \(databaseEnvKey) 指定 \(databaseDirName) 目录后点击「重新检测」"
+    }
+
+    /// 统计目录内的器件定义 XML 数量
+    private static func countDatabaseXML(in directory: String) -> Int {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: directory, isDirectory: &isDir), isDir.boolValue else { return 0 }
+        guard let entries = try? fm.contentsOfDirectory(atPath: directory) else { return 0 }
+        return entries.filter {
+            $0.hasPrefix(databaseXMLPrefix) && $0.hasSuffix(".xml") && !$0.hasSuffix(".xml.xsd")
+        }.count
+    }
+
+    /// 解析给定 CLI 对应的器件数据库状态。
+    /// 查找顺序：环境变量 / UserDefaults 指定的目录 → `<CLI 目录>/../Data_Base`（与 CLI 的查找规则保持一致）。
+    static func databaseStatus(forCLIPath cliPath: String) -> DeviceDatabaseStatus {
+        var candidates: [String] = []
+
+        var override = ProcessInfo.processInfo.environment[databaseEnvKey]
+        if override == nil || override?.isEmpty == true {
+            override = UserDefaults.standard.string(forKey: databaseDefaultsKey)
+        }
+        if let value = override, !value.isEmpty {
+            let expanded = (value as NSString).expandingTildeInPath
+            candidates.append(expanded)
+            // 允许直接给到数据库根目录的上一级
+            candidates.append((expanded as NSString).appendingPathComponent(databaseDirName))
+        }
+
+        let cliDir = (cliPath as NSString).deletingLastPathComponent
+        candidates.append(((cliDir as NSString).deletingLastPathComponent as NSString)
+            .appendingPathComponent(databaseDirName))
+
+        var sawDirectory = false
+        for candidate in candidates {
+            let normalized = (candidate as NSString).standardizingPath
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: normalized, isDirectory: &isDir), isDir.boolValue else { continue }
+            sawDirectory = true
+            let count = countDatabaseXML(in: normalized)
+            if count > 0 {
+                return DeviceDatabaseStatus(path: normalized, fileCount: count, directoryFoundButEmpty: false)
+            }
+        }
+
+        return DeviceDatabaseStatus(path: nil, fileCount: 0, directoryFoundButEmpty: sawDirectory)
+    }
+
+    /// 派生状态：为已解析到的 CLI 附带器件数据库信息
+    private static func status(source: ToolchainSource, path: String, searched: [String]) -> ToolchainStatus {
+        var result = ToolchainStatus(source: source, path: path, version: nil)
+        result.version = version(at: path)
+        result.searched = searched
+        result.database = databaseStatus(forCLIPath: path)
+        return result
+    }
 
     private static let lock = NSLock()
     private static var cache: ToolchainStatus?
@@ -154,33 +258,21 @@ enum ToolchainResolver {
         var searched: [String] = []
 
         if let custom = customPath {
-            var status = ToolchainStatus(source: .custom, path: custom, version: nil)
-            status.version = version(at: custom)
-            status.searched = [custom]
-            return status
+            return status(source: .custom, path: custom, searched: [custom])
         }
 
         if let bundled = bundledPath {
-            var status = ToolchainStatus(source: .bundled, path: bundled, version: nil)
-            status.version = version(at: bundled)
-            status.searched = [bundled]
-            return status
+            return status(source: .bundled, path: bundled, searched: [bundled])
         }
 
         let systemCandidates = systemPaths()
         searched.append(contentsOf: systemCandidates)
         for candidate in systemCandidates where FileManager.default.isExecutableFile(atPath: candidate) {
-            var status = ToolchainStatus(source: .system, path: candidate, version: nil)
-            status.version = version(at: candidate)
-            status.searched = searched
-            return status
+            return status(source: .system, path: candidate, searched: searched)
         }
 
         if let found = pathLookup() {
-            var status = ToolchainStatus(source: .path, path: found, version: nil)
-            status.version = version(at: found)
-            status.searched = searched + [found]
-            return status
+            return status(source: .path, path: found, searched: searched + [found])
         }
 
         return ToolchainStatus(source: .missing, path: nil, version: nil, searched: searched)

@@ -117,6 +117,11 @@ final class FlasherViewModel: ObservableObject {
     /// UI 摘要：`工具链：内置 v2.23.0` / `未检测到工具链`
     var toolchainSummaryText: String { toolchain.summaryText }
     var toolchainAvailable: Bool { toolchain.isAvailable }
+    /// 器件数据库（Data_Base）状态文案：CLI 可用但数据库缺失时单独提示
+    var databaseSummaryText: String { toolchain.database.summaryText }
+    var databaseAvailable: Bool { toolchain.database.isAvailable }
+    /// 只有 CLI 与器件数据库都就绪，才允许读取芯片与烧写
+    var toolchainReadyForDevice: Bool { toolchain.isReadyForDevice }
     var toolchainDownloadURL: URL { URL(string: ToolchainResolver.downloadPage)! }
 
     /// 「重新检测」：强制重新探测 自定义 / 内置 / 系统 / PATH
@@ -181,6 +186,8 @@ final class FlasherViewModel: ObservableObject {
 
     var canFlash: Bool {
         guard firmware != nil, !isFlashing, !isDetecting, !firmwareLoading else { return false }
+        // 器件数据库缺失时禁止烧写：CLI 无法识别目标芯片，烧写必然失败或落到错误型号
+        guard toolchain.database.isAvailable else { return false }
         switch deviceState {
         case .connected:
             return true
@@ -195,6 +202,9 @@ final class FlasherViewModel: ObservableObject {
     var disabledReason: String {
         if !toolchain.isAvailable {
             return "未检测到工具链：请点击「下载官方 STM32CubeProgrammer」安装，或在环境变量 STLINK_CLI_PATH 指定自定义路径后点击「重新检测」"
+        }
+        if !toolchain.database.isAvailable {
+            return ToolchainResolver.databaseMissingHint
         }
         if firmware == nil {
             if firmwareError != nil { return "请先修正固件识别问题" }
@@ -572,6 +582,19 @@ final class FlasherViewModel: ObservableObject {
             AppEnvironment.lastDeviceSummary = deviceSummaryText
             return
         }
+        // 器件数据库（Data_Base）缺失：CLI 只能连上探针，无法识别目标 MCU，直接明确报错，不去跑必然失败的探测
+        guard toolchain.database.isAvailable else {
+            hasReadDevice = true
+            detectInFlight = false
+            device = nil
+            deviceError = ToolchainResolver.databaseMissingHint
+            stageDetail = "器件数据库缺失，无法识别目标芯片"
+            appendLog("读取设备状态已中止：\(ToolchainResolver.databaseMissingHint)", stage: .detecting, isError: true)
+            AppEnvironment.deviceReadDone = true
+            AppEnvironment.lastDeviceStateText = deviceStateText
+            AppEnvironment.lastDeviceSummary = deviceSummaryText
+            return
+        }
 
         detectInFlight = true
         isDetecting = true
@@ -683,6 +706,12 @@ final class FlasherViewModel: ObservableObject {
         guard toolchain.isAvailable else {
             stageDetail = "未检测到工具链，无法烧写"
             appendLog("烧录未开始：\(toolchain.summaryText)。请点击「下载官方 STM32CubeProgrammer」安装后重新检测，或用 STLINK_CLI_PATH 指定自定义路径", stage: .idle, isError: true)
+            return
+        }
+        // 前置校验：器件数据库缺失时禁止烧写（CLI 无法识别目标芯片，不做静默降级）
+        guard toolchain.database.isAvailable else {
+            stageDetail = "器件数据库缺失，无法烧写"
+            appendLog("烧录未开始：\(ToolchainResolver.databaseMissingHint)", stage: .idle, isError: true)
             return
         }
         guard firmware != nil, !isFlashing, !isDetecting, !firmwareLoading else { return }
