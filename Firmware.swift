@@ -28,6 +28,8 @@ struct FirmwareInfo {
     var recordCount: Int
     var entryAddress: UInt32?
     var warnings: [String]
+    /// 固件来源：内置一年限时版 / 内置永久版 / 本地文件
+    var source: FirmwareSource = .local
 
     var fileName: String { url.lastPathComponent }
     var addressRangeText: String {

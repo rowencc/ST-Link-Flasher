@@ -29,6 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let kind = ArgParser.value("--simfail") {
             AppEnvironment.simulatedDetectFailure = kind
         }
+        // 自检/覆盖默认固件来源：`--builtinsrc=limited|permanent|local`
+        if let raw = ArgParser.value("--builtinsrc"), let source = FirmwareSource(rawValue: raw.lowercased()) {
+            AppEnvironment.preferredBuiltinSource = source
+        }
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -48,6 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let path = ArgParser.value("--flowcheck") {
             SelfTest.runFlowCheck(path: path)
+        }
+        if CommandLine.arguments.contains("--fwcheck") {
+            SelfTest.runBuiltinFirmwareCheck()
         }
         NSApp.activate(ignoringOtherApps: true)
 
@@ -337,6 +344,33 @@ enum SelfTest {
         }
     }
 
+    /// 内置固件自检：分别解析「一年限时版」与「永久版」，确认两版固件都能被识别。
+    static func runBuiltinFirmwareCheck() -> Never {
+        var failures = 0
+        print("[fwcheck] bundle firmware dir: \(BuiltinFirmware.directoryURL?.path ?? "none")")
+        for source in FirmwareSource.allCases where source.isBuiltin {
+            guard let url = BuiltinFirmware.url(for: source) else {
+                print("[fwcheck] \(source.rawValue) MISSING file=\(source.bundledFileName ?? "-")")
+                failures += 1
+                continue
+            }
+            do {
+                let contents = try String(contentsOf: url, encoding: .utf8)
+                let parsed = try HexParser.parse(contents: contents)
+                let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+                let size = ((attributes?[.size] as? NSNumber)?.intValue).map(String.init) ?? "0"
+                let entry = parsed.entry.map { String(format: "0x%08X", $0) } ?? "none"
+                print("[fwcheck] \(source.rawValue) OK file=\(source.bundledFileName ?? "-") size=\(size) start=0x\(String(format: "%08X", parsed.start)) end=0x\(String(format: "%08X", parsed.end)) bytes=\(parsed.dataBytes) records=\(parsed.records) entry=\(entry)")
+            } catch {
+                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                print("[fwcheck] \(source.rawValue) FAIL \(message)")
+                failures += 1
+            }
+        }
+        print("[fwcheck] result=\(failures == 0 ? "OK" : "FAIL")")
+        exit(failures == 0 ? 0 : 1)
+    }
+
     /// 解析 `1280x820` 这类单 token 尺寸
     static func parseSizeToken(_ token: String) -> CGSize? {
         let parts = token.split(whereSeparator: { $0 == "x" || $0 == "X" || $0 == "*" })
@@ -582,13 +616,25 @@ enum SelfTest {
 
         let dropZoneVisible = LayoutProbe.shared.isVisible("dropzone")
         let firmwareInfoVisible = LayoutProbe.shared.isVisible("firmwareInfo")
-        print("[uicheck] firmwareState dropzone=\(dropZoneVisible ? "visible" : "hidden") info=\(firmwareInfoVisible ? "visible" : "hidden")")
+        let sourcePickerVisible = LayoutProbe.shared.isVisible("firmwareSourcePicker")
+        print("[uicheck] firmwareState dropzone=\(dropZoneVisible ? "visible" : "hidden") info=\(firmwareInfoVisible ? "visible" : "hidden") sourcePicker=\(sourcePickerVisible ? "visible" : "hidden")")
+        print("[uicheck] firmwareSource \(AppEnvironment.lastFirmwareSourceText)")
+        if !sourcePickerVisible { reasons.append("firmware-source-picker-missing") }
         if firmwareInfoVisible && dropZoneVisible { reasons.append("duplicate-firmware-entry") }
-        if AppEnvironment.preloadedFirmwareURL != nil {
+        // 默认一年限时版内置固件会随启动自动载入，因此「是否已有固件」以实际载入状态为准
+        let hasFirmware = AppEnvironment.firmwareLoaded || AppEnvironment.preloadedFirmwareURL != nil
+        if hasFirmware {
             if dropZoneVisible { reasons.append("dropzone-shown-with-firmware") }
             if !firmwareInfoVisible { reasons.append("firmware-info-missing") }
         } else if !dropZoneVisible {
             reasons.append("dropzone-missing-when-empty")
+        }
+        // `--expectsrc=<limited|permanent|local>`：校验实际生效的固件来源
+        if let expect = ArgParser.value("--expectsrc") {
+            let actual = AppEnvironment.lastFirmwareSourceText
+            if !actual.hasPrefix("source=\(expect.lowercased())") {
+                reasons.append("firmware-source-mismatch(\(expect))")
+            }
         }
 
         // MARK: 双栏等高 / 操作区位于右栏且在日志上方

@@ -69,6 +69,8 @@ final class FlasherViewModel: ObservableObject {
     @Published var firmwareLoading = false
     @Published var binSourceURL: URL?
     @Published var binAddressText = "0x08000000"
+    /// 当前选中的固件来源：默认「一年限时版」（内置），可切永久版或本地文件
+    @Published var firmwareSource: FirmwareSource = .limited
 
     // 硬件
     @Published var device: DeviceInfo?
@@ -195,7 +197,9 @@ final class FlasherViewModel: ObservableObject {
             return "未检测到工具链：请点击「下载官方 STM32CubeProgrammer」安装，或在环境变量 STLINK_CLI_PATH 指定自定义路径后点击「重新检测」"
         }
         if firmware == nil {
-            return firmwareError == nil ? "请先拖入或选择固件文件" : "请先修正固件识别问题"
+            if firmwareError != nil { return "请先修正固件识别问题" }
+            if firmwareSource.isBuiltin { return "内置\(firmwareSource.title)固件未载入：请重新选择固件来源" }
+            return "请先拖入或选择固件文件"
         }
         switch deviceState {
         case .reading:
@@ -249,30 +253,142 @@ final class FlasherViewModel: ObservableObject {
         }
     }
 
-    func loadFirmware(url: URL) {
+    // MARK: 固件来源（内置一年限时版 / 内置永久版 / 本地文件）
+
+    /// 固件来源是否可切换：烧录或探测进行中一律禁止，避免写到一半换版本
+    var canChangeFirmwareSource: Bool { !isFlashing && !isDetecting && !firmwareLoading }
+
+    /// 固件来源区域的提示文案（含锁定原因）
+    var firmwareSourceHint: String {
+        if isFlashing { return "烧录进行中，固件来源已锁定" }
+        if isDetecting { return "正在探测硬件，固件来源已锁定" }
+        if firmwareLoading { return "正在解析固件，请稍候" }
+        switch firmwareSource {
+        case .limited, .permanent:
+            return "内置固件随 App 打包，选中后自动解析识别，无需外部文件"
+        case .local:
+            return "拖入或点击选择本地 .hex / .bin 固件"
+        }
+    }
+
+    /// 固件状态摘要：来源、内置/本地、版本、文件名与地址信息（供日志与自检输出）
+    var firmwareSourceSummaryText: String {
+        guard let firmware = firmware else {
+            let origin = firmwareSource.isBuiltin ? "内置" : "本地"
+            let version = firmwareSource.versionText.isEmpty ? "none" : firmwareSource.versionText
+            return "source=\(firmwareSource.rawValue) origin=\(origin) version=\(version) loaded=no file=none"
+        }
+        let origin = firmware.source.isBuiltin ? "内置" : "本地"
+        let version = firmware.source.versionText.isEmpty ? "local" : firmware.source.versionText
+        return "source=\(firmware.source.rawValue) origin=\(origin) version=\(version) loaded=yes file=\(firmware.fileName) start=\(String(format: "0x%08X", firmware.startAddress)) end=\(String(format: "0x%08X", firmware.endAddress)) bytes=\(firmware.dataLength) records=\(firmware.recordCount)"
+    }
+
+    /// 把固件来源状态同步给自检/探针
+    private func syncFirmwareEnvironment() {
+        AppEnvironment.firmwareLoaded = (firmware != nil)
+        AppEnvironment.lastFirmwareSourceText = firmwareSourceSummaryText
+    }
+
+    /// 切换固件来源：清空旧固件 → 内置版本自动载入并重新解析，本地文件等待用户选择
+    func selectSource(_ source: FirmwareSource) {
+        guard source != firmwareSource else {
+            // 再次点选同一内置版本，视为「重新载入」，方便固件被替换后刷新
+            if source.isBuiltin { loadBuiltinFirmware(source) }
+            return
+        }
+        guard canChangeFirmwareSource else {
+            appendLog("烧录或探测进行中，暂不能切换固件来源",
+                      stage: isFlashing ? .writing : .detecting, isError: true)
+            return
+        }
+        firmwareSource = source
+        clearFirmware()
+        if source.isBuiltin {
+            appendLog("已切换固件来源：\(source.title)（内置）", stage: .idle)
+            loadBuiltinFirmware(source)
+        } else {
+            appendLog("已切换固件来源：本地文件，请拖入或选择固件", stage: .idle)
+            stageDetail = "等待选择本地固件"
+            syncFirmwareEnvironment()
+        }
+    }
+
+    /// 载入内置固件并完成解析识别
+    func loadBuiltinFirmware(_ source: FirmwareSource) {
+        guard source.isBuiltin else { return }
+        guard !isFlashing else {
+            appendLog("烧录进行中，暂不能更换固件", stage: .writing, isError: true)
+            return
+        }
+        guard !isDetecting, !firmwareLoading else {
+            appendLog("正在探测或解析固件中，暂不能重新载入固件", stage: .detecting, isError: true)
+            return
+        }
+        firmwareSource = source
+        guard let url = BuiltinFirmware.url(for: source) else {
+            let message = BuiltinFirmware.missingMessage(for: source)
+            firmware = nil
+            firmwareError = message
+            binSourceURL = nil
+            stage = .idle
+            progress = 0
+            stageDetail = "内置固件缺失"
+            appendLog(message, stage: .idle, isError: true)
+            syncFirmwareEnvironment()
+            return
+        }
+        loadFirmware(url: url, origin: source)
+    }
+
+    /// 启动时载入默认来源（一年限时版）；`--fw` 预置本地固件或 `--builtinsrc` 自检覆盖时跳过
+    func loadDefaultFirmware() {
+        guard AppEnvironment.preloadedFirmwareURL == nil else { return }
+        let source = AppEnvironment.preferredBuiltinSource ?? .limited
+        if source.isBuiltin {
+            loadBuiltinFirmware(source)
+        } else {
+            firmwareSource = .local
+            clearFirmware()
+        }
+    }
+
+    /// 重新载入当前来源：内置版本重新解析，本地文件重新打开选择面板
+    func reloadCurrentFirmware() {
+        if firmwareSource.isBuiltin {
+            loadBuiltinFirmware(firmwareSource)
+        } else {
+            chooseFile()
+        }
+    }
+
+    func loadFirmware(url: URL, origin: FirmwareSource = .local) {
         guard !isFlashing else {
             appendLog("烧录进行中，暂不能更换固件", stage: .writing, isError: true)
             return
         }
         let ext = url.pathExtension.lowercased()
         guard ext == "hex" || ext == "bin" else {
+            firmwareSource = origin
             binSourceURL = nil
             firmware = nil
             firmwareError = "不支持的文件格式（.\(ext)），仅支持 .hex 与 .bin"
             appendLog("文件格式不支持：\(url.lastPathComponent)", stage: .idle, isError: true)
+            syncFirmwareEnvironment()
             return
         }
 
+        firmwareSource = origin
         binSourceURL = (ext == "bin") ? url : nil
         firmware = nil
         firmwareError = nil
         stage = .idle
         progress = 0
+        syncFirmwareEnvironment()
 
         if ext == "bin" {
-            recognizeBin(url: url, addressText: binAddressText)
+            recognizeBin(url: url, addressText: binAddressText, source: origin)
         } else {
-            recognizeHex(url: url)
+            recognizeHex(url: url, source: origin)
         }
     }
 
@@ -283,17 +399,19 @@ final class FlasherViewModel: ObservableObject {
         stage = .idle
         progress = 0
         stageDetail = "等待固件与硬件检测"
+        syncFirmwareEnvironment()
     }
 
     func revalidateBin() {
         guard firmware == nil || firmware?.format == .bin, let url = binSourceURL else { return }
-        recognizeBin(url: url, addressText: binAddressText, autoDetect: device == nil)
+        recognizeBin(url: url, addressText: binAddressText, autoDetect: device == nil, source: firmwareSource)
     }
 
-    private func recognizeHex(url: URL) {
+    private func recognizeHex(url: URL, source: FirmwareSource) {
         firmwareLoading = true
         stageDetail = "正在解析 HEX 固件…"
-        appendLog("开始识别固件：\(url.lastPathComponent)", stage: .idle)
+        let origin = source.isBuiltin ? "内置 \(source.title)" : "本地文件"
+        appendLog("开始识别固件（\(origin)）：\(url.lastPathComponent)", stage: .idle)
 
         DispatchQueue.global(qos: .userInitiated).async {
             var info: FirmwareInfo?
@@ -320,7 +438,8 @@ final class FlasherViewModel: ObservableObject {
                                     dataLength: UInt32(clamping: parsed.dataBytes),
                                     recordCount: parsed.records,
                                     entryAddress: parsed.entry,
-                                    warnings: warnings)
+                                    warnings: warnings,
+                                    source: source)
             } catch {
                 message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
@@ -331,22 +450,25 @@ final class FlasherViewModel: ObservableObject {
                     self.firmware = info
                     self.firmwareError = nil
                     self.stageDetail = "固件识别通过，等待硬件检测"
+                    self.appendLog("固件来源：\(info.source.detailText)", stage: .idle)
                     self.appendLog("固件识别通过：\(info.format.rawValue) · \(info.addressRangeText) · 数据 \(info.dataLengthText) · \(info.recordCount) 条记录", stage: .idle)
                     for warning in info.warnings {
                         self.appendLog("提示：\(warning)", stage: .idle)
                     }
+                    self.syncFirmwareEnvironment()
                     self.detectDevice()
                 } else {
                     self.firmware = nil
                     self.firmwareError = message ?? "固件解析失败"
                     self.stageDetail = "固件识别失败"
                     self.appendLog("固件识别失败：\(message ?? "未知原因")", stage: .idle, isError: true)
+                    self.syncFirmwareEnvironment()
                 }
             }
         }
     }
 
-    private func recognizeBin(url: URL, addressText: String, autoDetect: Bool = true) {
+    private func recognizeBin(url: URL, addressText: String, autoDetect: Bool = true, source: FirmwareSource = .local) {
         firmwareLoading = true
         defer { firmwareLoading = false }
 
@@ -354,12 +476,14 @@ final class FlasherViewModel: ObservableObject {
             firmware = nil
             firmwareError = "起始地址无效：\(addressText)，示例 0x08000000"
             appendLog("起始地址无效：\(addressText)", stage: .idle, isError: true)
+            syncFirmwareEnvironment()
             return
         }
         guard address >= 0x08000000, address < 0x10000000 else {
             firmware = nil
             firmwareError = String(format: "起始地址 0x%08X 不在 STM32 片上 Flash 区域（0x08000000 起）", address)
             appendLog(String(format: "起始地址 0x%08X 不在 STM32 片上 Flash 区域", address), stage: .idle, isError: true)
+            syncFirmwareEnvironment()
             return
         }
 
@@ -369,6 +493,7 @@ final class FlasherViewModel: ObservableObject {
             firmware = nil
             firmwareError = "文件为空，无法识别固件"
             appendLog("文件为空：\(url.lastPathComponent)", stage: .idle, isError: true)
+            syncFirmwareEnvironment()
             return
         }
 
@@ -382,11 +507,14 @@ final class FlasherViewModel: ObservableObject {
                                 dataLength: length,
                                 recordCount: 0,
                                 entryAddress: nil,
-                                warnings: [])
+                                warnings: [],
+                                source: source)
         firmware = info
         firmwareError = nil
         stageDetail = "固件识别通过，等待硬件检测"
+        appendLog("固件来源：\(info.source.detailText)", stage: .idle)
         appendLog("固件识别通过：BIN · \(info.addressRangeText) · 数据 \(info.dataLengthText)", stage: .idle)
+        syncFirmwareEnvironment()
         if autoDetect { detectDevice() }
     }
 
@@ -586,6 +714,7 @@ final class FlasherViewModel: ObservableObject {
         }
         arguments.append(contentsOf: ["-v", "-rst"])
 
+        appendLog("烧录固件来源：\(firmware.source.detailText)\(firmware.source.versionText.isEmpty ? "" : " · 版本 \(firmware.source.versionText)")", stage: .erasing)
         appendLog("执行：STM32_Programmer_CLI \(arguments.joined(separator: " "))", stage: .erasing)
         appendLog("注意：-e all 将擦除目标芯片全部 Flash，原固件会被覆盖", stage: .erasing)
 

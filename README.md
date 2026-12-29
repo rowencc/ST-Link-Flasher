@@ -8,7 +8,7 @@
 
 ## 简介
 
-本工具是一个 SwiftUI 单窗口应用，面向日常嵌入式调试场景：拖入 `.hex` / `.bin` 固件后自动解析并校验地址范围，读取 ST-LINK 与目标芯片状态，一键完成擦除、写入、校验与复位，并把 CLI 原始输出实时回显为可读日志。
+本工具是一个 SwiftUI 单窗口应用，面向日常嵌入式调试场景：默认载入内置「一年限时版」固件，也可切到「永久版」或拖入自己的 `.hex` / `.bin`，自动解析并校验地址范围，读取 ST-LINK 与目标芯片状态，一键完成擦除、写入、校验与复位，并把 CLI 原始输出实时回显为可读日志。
 
 ## 功能特性
 
@@ -23,6 +23,43 @@
 - **窗口高度自适应**：窗口高度跟随内容自然高度，上限为屏幕可用高度的 85%，最小内容高度 412pt；用户手动调整过高度后不再自动压缩；首次应用前隐藏窗口以避免高度跳动。
 - **宽屏 / 窄屏布局**：可用宽度 ≥ 860pt 时左右两栏（左：固件卡 + 硬件状态卡，右：操作区 + 日志卡），否则竖向堆叠；双栏自动等高，日志区在剩余空间内弹性填充。
 - **内置工具链**：app 自带 STM32CubeProgrammer CLI，开箱即用；界面显示工具链来源与版本，缺失时提供「下载官方 STM32CubeProgrammer」与「重新检测」入口，未找到时禁止开始烧写。
+- **内置固件版本选择**：固件卡顶部提供「一年限时版 / 永久版 / 本地文件」三段式来源选择，默认选中「一年限时版」。两个内置版本随 app 打包，选中即自动载入并完成解析识别，无需准备外部文件；切换版本会立即清空旧固件并重新解析，烧录与探测进行中则锁定不可切换。固件卡显示「固件来源」与「版本」（`Host+OTG V3.0`），运行日志同步记录所用来源。原有的拖拽 / 选择本地固件流程完全保留。
+
+## 内置固件（一年限时版 / 永久版）
+
+app 内置两份产品固件，开箱即可烧录，不必再从交接目录翻找 hex：
+
+| 来源 | 界面标签 | bundle 内文件 | 说明 |
+| --- | --- | --- | --- |
+| `.limited`（默认） | 一年限时版 | `Contents/Resources/firmware/firmware-limited.hex` | 一年限时系统固件 |
+| `.permanent` | 永久版 | `Contents/Resources/firmware/firmware-permanent.hex` | 永久版系统固件 |
+| `.local` | 本地文件 | 用户自行拖入 / 选择 | 原有流程，支持 `.hex` / `.bin` |
+
+内置固件解析结果（`--fwcheck` 实测，两版 hex 数据结构一致，仅内容不同）：
+
+```
+[fwcheck] limited   OK file=firmware-limited.hex   size=47788 start=0x08000000 end=0x0800424B bytes=16972 records=1061 entry=0x080000ED
+[fwcheck] permanent OK file=firmware-permanent.hex size=47788 start=0x08000000 end=0x0800424B bytes=16972 records=1061 entry=0x080000ED
+[fwcheck] result=OK
+```
+
+交互与状态规则：
+
+- **默认来源**：启动即载入「一年限时版」并完成解析识别（固件卡直接显示固件信息，不再显示拖放区）。若启动时带 `--fw=<path>`，则按本地文件载入，不覆盖用户显式指定的固件。
+- **切换来源**：固件卡的来源选择器切换后，先清空旧固件与旧的解析状态，再载入目标来源并重新解析；切到「本地文件」时清空固件并回到拖放区等待用户拖入或选择。
+- **禁止切换**：烧录中（`isFlashing`）、探测中（`isDetecting`）、固件解析中（`firmwareLoading`）选择器禁用，日志会提示「烧录 / 读取过程中不可切换固件来源」。
+- **烧录取用**：烧录始终使用当前所选固件，CLI 参数中的 `-w` 指向 bundle 内 hex 或用户本地文件的真实路径。
+- **来源可见**：固件卡右上角显示来源徽章，信息区有「固件来源」「版本」两行；日志在识别与烧录开始时各写一条来源记录，例如 `烧录固件来源：内置 一年限时版 · 版本 Host+OTG V3.0`。
+- **内置缺失兜底**：若构建时未内置（或只内置了一份），选中缺失版本会提示「内置固件缺失」并给出 `build.sh --firmware-limited / --firmware-permanent` 的修复方式，此时仍可切到「本地文件」正常烧录。
+
+**固件不入库**：两份 hex 属产品固件，`.gitignore` 已排除 `firmware/`、`firmware-limited.hex`、`firmware-permanent.hex`、`*.hex`。`build.sh` 在构建时从本地路径复制注入，默认取当前交接目录：
+
+```
+~/Desktop/Works/交接文档/测试岗交接/侦测版最新版本hex/第三版/侦测板hex-限时/Host+OTG V3_0.hex
+~/Desktop/Works/交接文档/测试岗交接/侦测版最新版本hex/第三版/侦测版hex-永久/Host+OTG V3_0.hex
+```
+
+路径可用参数或环境变量覆盖（见下方构建参数表），换机器或换版本时无需改脚本。
 
 ## 环境要求
 
@@ -103,6 +140,12 @@ bash ST-Link-Flasher/build.sh
 | 无参数（默认 auto） | 本机装有 STM32CubeProgrammer 则打包内置工具链；未装则仅输出警告「未找到系统 STM32CubeProgrammer，本次构建不含内置工具链」，继续产出轻量 app |
 | `--with-toolchain` | 强制要求内置工具链，本机未安装则报错退出（退出码 3），避免误产出不含工具链的包 |
 | `--no-toolchain` | 跳过内置工具链，产出约 3 MB 的轻量 app（运行时依赖用户自装或自定义路径） |
+| `--with-firmware` | 强制要求内置两版固件，任一 hex 缺失则报错退出（退出码 4） |
+| `--no-firmware` | 跳过内置固件，产出不含固件的 app（来源选择器只剩「本地文件」可用） |
+| `--firmware-limited=<hex>` | 指定「一年限时版」固件源文件路径 |
+| `--firmware-permanent=<hex>` | 指定「永久版」固件源文件路径 |
+
+也可以用环境变量覆盖固件路径：`FIRMWARE_LIMITED=/path/a.hex FIRMWARE_PERMANENT=/path/b.hex bash src/build.sh`（参数优先级高于环境变量）。未指定时默认取本机交接目录下的两份 `Host+OTG V3_0.hex`；默认路径不存在时按 auto 处理，仅告警并继续产出不含该版本的 app。
 
 脚本行为（`set -euo pipefail`）：
 
@@ -110,19 +153,20 @@ bash ST-Link-Flasher/build.sh
 2. 编译：`swiftc -O -target arm64-apple-macos13.0 -framework SwiftUI -framework AppKit "$SRC_DIR"/*.swift -o "$BIN"`。
 3. 图标：将 `AppIcon.svg` 渲染为 PNG，渲染器按优先级依次尝试 `rsvg-convert` → Python `cairosvg` → Google Chrome headless → `qlmanage`；再用 `sips` 生成各尺寸 iconset，最后由 `iconutil -c icns` 合成 `AppIcon.icns`。
 4. 打包：复制二进制、`Info.plist`、`AppIcon.icns`、`AppIcon.svg` 进 bundle，写入 `PkgInfo`（`APPL????`），并 `chmod +x`。
-5. 内置工具链：探测本机 STM32CubeProgrammer 的 `bin` 目录（优先官方默认路径，其次常见位置，最后在 `/Applications` 内按 `STM32CubeProgrammer.app` 兜底搜索），复制前述精简集合到 `Contents/Resources/toolchain/`，保留可执行权限，并打印文件数与体积。
-6. ad-hoc 签名：先对工具链内每个 dylib / framework 内部二进制 / CLI 逐个 `codesign --force --sign -`，再对 `.app` 整体 `--deep` 签名。（ST 随包的 Qt framework 是精简布局，只有 `Versions/A/<name>`，没有 `Info.plist`，因此只签内部二进制，不把 framework 目录当作 bundle 签名。）
-7. 校验：`codesign --verify --deep --verbose=2` 必须通过；随后打印图标、工具链明细、工具链体积与文件数，并直接运行内置 CLI 的 `--version` 验证可执行。
+5. 内置固件：把两份 hex 复制为 `Contents/Resources/firmware/firmware-limited.hex` 与 `firmware-permanent.hex`，打印目录明细并调用 `--fwcheck` 自检两版均可解析（自检失败只告警，不中止构建）。
+6. 内置工具链：探测本机 STM32CubeProgrammer 的 `bin` 目录（优先官方默认路径，其次常见位置，最后在 `/Applications` 内按 `STM32CubeProgrammer.app` 兜底搜索），复制前述精简集合到 `Contents/Resources/toolchain/`，保留可执行权限，并打印文件数与体积。
+7. ad-hoc 签名：先对工具链内每个 dylib / framework 内部二进制 / CLI 逐个 `codesign --force --sign -`，再对 `.app` 整体 `--deep` 签名。（ST 随包的 Qt framework 是精简布局，只有 `Versions/A/<name>`，没有 `Info.plist`，因此只签内部二进制，不把 framework 目录当作 bundle 签名。）
+8. 校验：`codesign --verify --deep --verbose=2` 必须通过；随后打印图标、内置固件明细与自检结果、工具链明细、工具链体积与文件数，并直接运行内置 CLI 的 `--version` 验证可执行。
 
 最终产物：`<仓库父目录>/烧录工具.app`，可双击直接运行（ad-hoc 签名，换机分发后可能需要重新签名）。`build/` 目录与 `*.app`、`*.png`、`*.icns` 均被 `.gitignore` 排除，不入库。
 
 ## 使用流程
 
-1. **打开**：双击 `烧录工具.app`。窗口按内容自然高度出现，同时自动探测一次设备。
-2. **拖入固件**：把 `.hex` / `.bin` 拖到拖放区（或点击「或点击选择文件」）。BIN 文件需在下方输入框填写起始地址，默认 `0x08000000`。
-3. **识别**：固件卡显示文件名、格式、大小、起始地址、结束地址、数据长度、记录条数；解析失败时显示具体错误原因。
+1. **打开**：双击 `烧录工具.app`。窗口按内容自然高度出现，自动载入内置「一年限时版」固件并完成识别，同时自动探测一次设备。
+2. **选择固件来源**：固件卡顶部三段式选择器切换「一年限时版 / 永久版 / 本地文件」。选择内置版本会自动载入并解析；选「本地文件」后把 `.hex` / `.bin` 拖到拖放区（或点击「或点击选择文件」），BIN 文件需在下方输入框填写起始地址，默认 `0x08000000`。
+3. **识别**：固件卡显示固件来源、版本、文件名、格式、大小、起始地址、结束地址、数据长度、记录条数；解析失败时显示具体错误原因。
 4. **读取硬件**：确认硬件状态卡显示 ST-LINK 序列号、固件版本、目标电压、MCU 型号、Flash 容量与 CPU 内核；如状态异常可点刷新重试。
-5. **烧录**：设备健康且固件有效时烧录按钮可用，点击后依次执行擦除、写入、校验、复位，进度与日志实时更新。
+5. **烧录**：设备健康且固件有效时烧录按钮可用，点击后依次执行擦除、写入、校验、复位，进度与日志实时更新，日志首行记录本次烧录所用固件来源与版本。
 6. **完成提示**：校验通过后提示「校验通过（Download verified successfully）」并复位目标芯片；任何一步失败会在日志中标红并保留 CLI 原始输出。
 
 ## HEX / BIN 解析与校验规则
@@ -165,6 +209,9 @@ bash ST-Link-Flasher/build.sh
 | `--refreshcheck` | 设备读取链路无界面回归：首读、串行化、日志、手动刷新与失败注入 | 通过 0，失败 2 |
 | `--parsecheck=<path>` | 单独解析指定固件并输出结果 | 成功 0，异常 1 |
 | `--flowcheck=<path>` | 加载固件 → 探测设备 → 判定 `canFlash`（非日志回放） | `canFlash` 为真 0，否则 2 |
+| `--fwcheck` | 内置固件自检：解析 bundle 内两版 hex，输出来源、文件、体积、地址范围、字节数、记录数与 entry | 两版均通过 0，任一缺失/失败 1 |
+| `--builtinsrc=limited\|permanent\|local` | 配合 `--uicheck`：覆盖默认固件来源，验证切换后的载入与解析 | — |
+| `--expectsrc=limited\|permanent\|local` | 配合 `--uicheck`：要求实际生效的固件来源与预期一致，否则计入失败项 | — |
 | `--uicheck` | 界面布局自检（启动 2 秒后测量窗口、表头位置、双栏等高与列宽比例等） | 通过 0，失败 3 |
 | `--size=<WxH>` | 配合 `--uicheck` 指定窗口尺寸，例如 `--size=1280x820` | — |
 | `--auto` | 配合 `--uicheck`：不强制尺寸，验证高度由内容自然高度决定 | — |
@@ -192,6 +239,7 @@ ST-Link-Flasher/
 ├── ContentView.swift      主界面：固件卡、硬件状态卡、操作区、日志卡与拖放区
 ├── FlasherViewModel.swift 状态机核心：固件识别、设备探测、烧写流程、日志与阶段推进
 ├── Firmware.swift         HEX / BIN 解析与校验（FirmwareInfo、HexParser、FirmwareParseError）
+├── BuiltinFirmware.swift  内置固件来源枚举与 bundle 内 hex 路径解析（FirmwareSource、BuiltinFirmware）
 ├── Device.swift           设备字段解析（ANSI 清理、键值映射、健康判定、失败原因归类）
 ├── CLIRunner.swift        STM32_Programmer_CLI 进程封装（Pipe 双通道、按行回调、超时与取消）
 ├── Toolchain.swift        工具链解析：自定义 → 内置 → 系统 → PATH，来源/版本/路径与缓存
@@ -214,12 +262,15 @@ Bundle 配置（`Info.plist`）：`CFBundleIdentifier = com.rowen.stlink.flasher
 - CLI 路径按「自定义 → 内置 → 系统 → PATH」解析，内置工具链仅覆盖精简集合（不含 STM32CubeProgrammer 的 GUI、Java 相关与 Stereo/其他芯片支持文件）；如遇特殊芯片或新版本需求，需用 `STLINK_CLI_PATH` 指向本机完整安装。
 - 采用 ad-hoc 签名（`--sign -`），分发给其他机器后可能需要重新签名才能绕过 Gatekeeper。
 - 一次只在单窗口内操作单个固件、单块目标板，不提供批量化或命令行烧写模式。
+- 内置固件固定为打包时的两份 hex，app 内不支持在线更新；换版本需重新构建（`build.sh --firmware-limited=... --firmware-permanent=...`）。
 
 **故障排查**
 
 | 现象 | 处理方向 |
 | --- | --- |
 | 提示「未找到 STM32_Programmer_CLI」 | 安装 STM32CubeProgrammer，或确认 CLI 位于固定路径且具备可执行权限 |
+| 切换「一年限时版 / 永久版」提示「内置固件缺失」 | 构建时未注入该版本 hex：用 `bash build.sh --with-firmware --firmware-limited=<hex> --firmware-permanent=<hex>` 重新构建；或用 `--fwcheck` 确认 bundle 内容 |
+| 固件来源选择器变灰无法切换 | 正在烧录、探测或解析固件，等待完成后再切换 |
 | 提示未检测到 ST-LINK | 检查 USB 连接与线缆；确认 ST-LINK 未被其他调试软件独占 |
 | 提示未检测到 STM32 目标芯片 | 检查 SWD 接线（SWDIO / SWCLK / GND / 3.3V），确认目标板已上电 |
 | 提示 ST-LINK 固件过旧 | 用 STM32CubeProgrammer 升级 ST-LINK 固件后重试 |

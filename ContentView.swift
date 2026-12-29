@@ -269,7 +269,11 @@ struct ContentView: View {
         }
         .onAppear {
             if let url = AppEnvironment.preloadedFirmwareURL {
+                // `--fw` 自检指定本地固件：切到「本地文件」来源后加载
                 vm.loadFirmware(url: url)
+            } else {
+                // 默认载入内置「一年限时版」固件并完成解析识别
+                vm.loadDefaultFirmware()
             }
             // 启动即自动读取一次设备状态：延后一帧调度，避免首帧状态未就绪就拿到空结果定型
             vm.startInitialReadIfNeeded()
@@ -512,7 +516,20 @@ struct ContentView: View {
 
     private var firmwareCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("固件包", icon: "shippingbox")
+            HStack(alignment: .center, spacing: 8) {
+                sectionTitle("固件包", icon: "shippingbox")
+                Spacer(minLength: 4)
+                StatusPill(text: vm.firmwareSource.badgeText, color: firmwareSourceColor)
+                    .background(ProbeReader(key: "firmwareSourceBadge"))
+            }
+
+            firmwareSourcePicker
+
+            Text(vm.firmwareSourceHint)
+                .font(.system(size: 11))
+                .foregroundStyle(vm.canChangeFirmwareSource ? Color.secondary : Color.orange)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
 
             // 已选固件后不再显示拖拽/点击选择区：更换入口收敛到右下角「更换固件」按钮
             if vm.firmware == nil {
@@ -522,6 +539,8 @@ struct ContentView: View {
 
             if let firmware = vm.firmware {
                 VStack(spacing: 7) {
+                    InfoRow(label: "固件来源", value: firmware.source.title, mono: false)
+                    InfoRow(label: "版本", value: firmware.source.versionText.isEmpty ? "本地文件" : firmware.source.versionText)
                     InfoRow(label: "文件名", value: firmware.fileName, mono: false, maxLines: 2)
                     InfoRow(label: "存放路径", value: firmware.url.deletingLastPathComponent().path,
                             maxLines: 1, middleTruncate: true)
@@ -553,10 +572,10 @@ struct ContentView: View {
                         .foregroundStyle(.green)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Button("更换固件") { vm.chooseFile() }
+                    Button(vm.firmwareSource.isBuiltin ? "重新载入" : "更换固件") { vm.reloadCurrentFirmware() }
                         .buttonStyle(.link)
                         .font(.system(size: 11))
-                        .disabled(vm.isFlashing)
+                        .disabled(!vm.canChangeFirmwareSource)
                 }
             }
 
@@ -577,6 +596,31 @@ struct ContentView: View {
         }
         .card()
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var firmwareSourceColor: Color {
+        switch vm.firmwareSource {
+        case .limited: return .orange
+        case .permanent: return .green
+        case .local: return .blue
+        }
+    }
+
+    /// 固件来源选择：一年限时版 / 永久版 / 本地文件。烧录或探测进行中整组禁用。
+    private var firmwareSourcePicker: some View {
+        Picker("固件来源", selection: Binding(get: { vm.firmwareSource },
+                                           set: { vm.selectSource($0) })) {
+            ForEach(FirmwareSource.allCases) { source in
+                Text(source.title).tag(source)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.small)
+        .disabled(!vm.canChangeFirmwareSource)
+        .help(vm.canChangeFirmwareSource ? "选择固件来源：内置一年限时版 / 内置永久版 / 本地文件"
+                                        : vm.firmwareSourceHint)
+        .background(ProbeReader(key: "firmwareSourcePicker"))
     }
 
     private var dropZone: some View {

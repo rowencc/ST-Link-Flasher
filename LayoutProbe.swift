@@ -41,6 +41,15 @@ enum AppEnvironment {
     /// 最近一次解析到的工具链状态摘要：`source=内置 version=2.23.0 path=...`，供 uicheck/launch 输出
     static var lastToolchainText = "source=未找到 version=unknown path=none"
 
+    // MARK: - 固件来源（自检/探针）
+
+    /// `--builtinsrc=<limited|permanent|local>`：自检用，覆盖启动时默认选中的固件来源
+    static var preferredBuiltinSource: FirmwareSource?
+    /// 当前是否已载入固件（内置默认固件也计入），供 uicheck 判断固件卡形态
+    static var firmwareLoaded = false
+    /// 最近一次固件状态摘要：`source=limited origin=内置 version=... file=... start=...`，供 uicheck/launch 输出
+    static var lastFirmwareSourceText = "source=limited origin=内置 loaded=no file=none"
+
     /// 计算窗口高度上限（可用高度 * 0.85，模拟值优先）
     static func maxWindowHeight(visibleHeight: CGFloat) -> CGFloat {
         let visible = simulatedVisibleHeight ?? visibleHeight

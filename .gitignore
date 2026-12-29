@@ -28,6 +28,13 @@ STM32_Programmer_CLI
 *.framework/
 FlashLoader/
 
+# 内置固件（一年限时版 / 永久版 hex 属产品固件，不入仓库）
+# build.sh 构建时用 --firmware-limited / --firmware-permanent（默认取交接目录）注入到 App 的 Contents/Resources/firmware/
+firmware/
+firmware-limited.hex
+firmware-permanent.hex
+*.hex
+
 # 本地临时文件
 *.log
 *~

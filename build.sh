@@ -1,28 +1,47 @@
 #!/bin/bash
 # 烧录工具 · 构建脚本
-# 用法: bash src/build.sh [--with-toolchain|--no-toolchain]
-#   --with-toolchain  强制要求内置 STM32CubeProgrammer 工具链，系统未安装则报错退出
-#   --no-toolchain    跳过内置工具链，产出轻量 app（需用户自行安装 STM32CubeProgrammer）
-#   默认              系统已安装则打包内置工具链，未安装则仅警告并继续
-# 产物: ../烧录工具.app（含自绘 SVG 图标，ad-hoc 签名，可双击运行）
+# 用法: bash src/build.sh [选项]
+#   --with-toolchain / --no-toolchain   强制内置 / 跳过内置 STM32CubeProgrammer 工具链（默认 auto）
+#   --with-firmware / --no-firmware     强制要求 / 跳过内置固件（默认 auto：找到就打包，缺失仅警告）
+#   --firmware-limited=<hex>            指定一年限时版固件路径（默认取交接目录中的限时版 hex）
+#   --firmware-permanent=<hex>          指定永久版固件路径（默认取交接目录中的永久版 hex）
+#   说明: 两份 hex 不入库，仅在构建时从本地路径注入到 App 的 Contents/Resources/firmware/
+# 产物: ../烧录工具.app（含自绘 SVG 图标与内置固件，ad-hoc 签名，可双击运行）
 
 set -euo pipefail
 
 TOOLCHAIN_MODE="auto"   # auto | require | skip
-for arg in "$@"; do
+FIRMWARE_MODE="auto"    # auto | require | skip
+
+# 内置固件默认来源（交接目录）；可用环境变量或命令行参数覆盖，也可直接改这里
+DEFAULT_LIMITED_HEX="/Users/rowen/Desktop/Works/交接文档/测试岗交接/侦测版最新版本hex/第三版/侦测板hex-限时/Host+OTG V3_0.hex"
+DEFAULT_PERMANENT_HEX="/Users/rowen/Desktop/Works/交接文档/测试岗交接/侦测版最新版本hex/第三版/侦测版hex-永久/Host+OTG V3_0.hex"
+FIRMWARE_LIMITED="${FIRMWARE_LIMITED:-$DEFAULT_LIMITED_HEX}"
+FIRMWARE_PERMANENT="${FIRMWARE_PERMANENT:-$DEFAULT_PERMANENT_HEX}"
+
+while [ $# -gt 0 ]; do
+    arg="$1"
     case "$arg" in
         --with-toolchain) TOOLCHAIN_MODE="require" ;;
         --no-toolchain)   TOOLCHAIN_MODE="skip" ;;
+        --with-firmware)  FIRMWARE_MODE="require" ;;
+        --no-firmware)    FIRMWARE_MODE="skip" ;;
+        --firmware-limited=*)   FIRMWARE_LIMITED="${arg#*=}" ;;
+        --firmware-permanent=*) FIRMWARE_PERMANENT="${arg#*=}" ;;
+        --firmware-limited)     FIRMWARE_LIMITED="${2:-}" ;;
+        --firmware-permanent)   FIRMWARE_PERMANENT="${2:-}" ;;
         -h|--help)
-            sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+            sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *)
-            echo "!! 未知参数: ${arg}（可用: --with-toolchain / --no-toolchain）" >&2
+            echo "!! 未知参数: ${arg}（可用: --with-toolchain / --no-toolchain / --with-firmware / --no-firmware / --firmware-limited=<hex> / --firmware-permanent=<hex>）" >&2
             exit 2
             ;;
     esac
+    shift
 done
+
 
 SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
 OUT_DIR="$(cd "$SRC_DIR/.." && pwd)"
@@ -47,6 +66,35 @@ TOOLCHAIN_FILES=(
     "libhsmp11.dylib"
 )
 TOOLCHAIN_FRAMEWORKS=("QtCore" "QtNetwork" "QtQml" "QtSerialPort" "QtXml")
+
+# --- 内置固件（一年限时版 / 永久版） ---
+# 两份 hex 均不入库（见 .gitignore），构建时从本地路径注入
+# App 内文件名固定，程序按 FirmwareSource.bundledFileName 读取
+FIRMWARE_DIR="$BUNDLE/Contents/Resources/firmware"
+FIRMWARE_LIMITED_NAME="firmware-limited.hex"
+FIRMWARE_PERMANENT_NAME="firmware-permanent.hex"
+
+# 复制单份固件，返回 0 成功 / 1 缺失
+copy_one_firmware() {
+    local kind="$1" src="$2" name="$3"
+    if [ -f "$src" ]; then
+        cp -f "$src" "$FIRMWARE_DIR/$name"
+        echo "   $name ← $src"
+        return 0
+    fi
+    echo "   !! 未找到 $kind 固件: $src" >&2
+    return 1
+}
+
+# 复制两份内置固件到 $FIRMWARE_DIR，返回缺失数量
+copy_firmware() {
+    rm -rf "$FIRMWARE_DIR"
+    mkdir -p "$FIRMWARE_DIR"
+    local missing=0
+    copy_one_firmware "一年限时版" "$FIRMWARE_LIMITED" "$FIRMWARE_LIMITED_NAME" || missing=$((missing + 1))
+    copy_one_firmware "永久版" "$FIRMWARE_PERMANENT" "$FIRMWARE_PERMANENT_NAME" || missing=$((missing + 1))
+    return $missing
+}
 
 # 探测系统 STM32CubeProgrammer 的 bin 目录（优先官方默认路径，其次常见布局，最后 /Applications 内查找）
 detect_toolchain_bin() {
@@ -136,7 +184,7 @@ sign_toolchain() {
     codesign --force --sign - --timestamp=none "$dir/STM32_Programmer_CLI" >/dev/null 2>&1 || true
 }
 
-echo "[1/7] 编译 Swift 源码（arm64 / macOS 13+）"
+echo "[1/8] 编译 Swift 源码（arm64 / macOS 13+）"
 mkdir -p "$BUILD_DIR"
 swiftc -O -target arm64-apple-macos13.0 \
     -framework SwiftUI -framework AppKit \
@@ -180,7 +228,7 @@ PY
     sips -s format png "$out" --out "$out" >/dev/null 2>&1 || true
 }
 
-echo "[2/7] 渲染 SVG 图标并生成 AppIcon.icns"
+echo "[2/8] 渲染 SVG 图标并生成 AppIcon.icns"
 rm -rf "$ICONSET"
 mkdir -p "$ICONSET"
 MASTER="$BUILD_DIR/AppIcon-1024.png"
@@ -211,7 +259,7 @@ make_size 512  "$ICONSET/icon_512x512.png"
 make_size 1024 "$ICONSET/icon_512x512@2x.png"
 iconutil -c icns "$ICONSET" -o "$BUILD_DIR/AppIcon.icns"
 
-echo "[3/7] 组装 App Bundle"
+echo "[3/8] 组装 App Bundle"
 rm -rf "$BUNDLE"
 mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
 cp -f "$BIN" "$BUNDLE/Contents/MacOS/STLinkFlasher"
@@ -221,7 +269,24 @@ cp -f "$SVG" "$BUNDLE/Contents/Resources/AppIcon.svg"
 printf 'APPL????' > "$BUNDLE/Contents/PkgInfo"
 chmod +x "$BUNDLE/Contents/MacOS/STLinkFlasher"
 
-echo "[4/7] 打包内置工具链（STM32_Programmer_CLI + 依赖）"
+echo "[4/8] 打包内置固件（一年限时版 / 永久版）"
+FIRMWARE_BUNDLED=0
+if [ "$FIRMWARE_MODE" = "skip" ]; then
+    echo "   已指定 --no-firmware，跳过内置固件"
+else
+    if copy_firmware; then
+        echo "   内置完成: $(ls -1 "$FIRMWARE_DIR" | tr '\n' ' ')"
+        FIRMWARE_BUNDLED=1
+    else
+        echo "!! 内置固件不完整（见上方缺失项）：app 内该版本将提示「内置固件缺失」，仍可切换本地文件烧录" >&2
+        if [ "$FIRMWARE_MODE" = "require" ]; then
+            echo "!! --with-firmware 要求内置完整固件，构建中止" >&2
+            exit 4
+        fi
+    fi
+fi
+
+echo "[5/8] 打包内置工具链（STM32_Programmer_CLI + 依赖）"
 TOOLCHAIN_BUNDLED=0
 if [ "$TOOLCHAIN_MODE" = "skip" ]; then
     echo "   已指定 --no-toolchain，跳过内置工具链"
@@ -250,19 +315,27 @@ else
     fi
 fi
 
-echo "[5/7] ad-hoc 签名（工具链逐项 → app 整体）"
+echo "[6/8] ad-hoc 签名（工具链逐项 → app 整体）"
 if [ "$TOOLCHAIN_BUNDLED" = "1" ]; then
     sign_toolchain "$TOOLCHAIN_DIR"
     echo "   已对工具链内 framework / dylib / CLI 逐个签名"
 fi
 codesign --force --deep --sign - "$BUNDLE"
 
-echo "[6/7] 校验签名"
+echo "[7/8] 校验签名"
 codesign --verify --deep --verbose=2 "$BUNDLE"
 
-echo "[7/7] 校验资源与工具链"
+echo "[8/8] 校验资源、内置固件与工具链"
 /usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$BUNDLE/Contents/Info.plist"
 ls -lh "$BUNDLE/Contents/Resources/"
+if [ -d "$FIRMWARE_DIR" ]; then
+    echo "内置固件明细:"
+    ls -lh "$FIRMWARE_DIR"
+    echo "内置固件自检:"
+    "$BUNDLE/Contents/MacOS/STLinkFlasher" --fwcheck || echo "!! 内置固件自检未通过（不会中止构建，请检查上面输出）" >&2
+else
+    echo "内置固件: 未打包"
+fi
 if [ -d "$TOOLCHAIN_DIR" ]; then
     echo "工具链明细:"
     ls -lh "$TOOLCHAIN_DIR"
